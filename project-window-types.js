@@ -1,0 +1,103 @@
+'use strict';
+// Pure project-wide window allocation model. No journal side effects.
+function summarizeWindowTypes(orders,rootId,types,allocations){
+ const ids=new Map(orders.map(o=>[String(o.id),o]));
+ const root=String(rootId);
+ if(!ids.has(root)||ids.size!==orders.length)throw Error('Некорректное дерево');
+ function belongs(id){
+  const seen=new Set();
+  while(ids.has(id)){
+   if(seen.has(id))throw Error('Цикл проектов');
+   seen.add(id);if(id===root)return true;
+   const p=ids.get(id).parent;if(p==null)return false;id=String(p);
+  }return false;
+ }
+ const result=new Map();
+ for(const t of types){
+  const id=String(t.id);
+  if(result.has(id)|| (t.planned!=null&&(!Number.isSafeInteger(t.planned)||t.planned<0)))throw Error('Некорректный тип');
+  result.set(id,{typeId:id,planned:t.planned??null,allocated:0,remaining:null});
+ }
+ const seen=new Set();
+ for(const a of allocations){
+  const project=String(a.projectId),type=String(a.typeId),key=JSON.stringify([project,type]);
+  if(!belongs(project)||!result.has(type)||seen.has(key)||!Number.isSafeInteger(a.quantity)||a.quantity<0)throw Error('Некорректное распределение');
+  seen.add(key);
+  const r=result.get(type);r.allocated+=a.quantity;
+  if(!Number.isSafeInteger(r.allocated))throw Error('Превышение количества');
+ }
+ for(const r of result.values()){
+  if(r.planned!==null){r.remaining=r.planned-r.allocated;if(r.remaining<0)throw Error('Превышен план типа');}
+ }
+ return [...result.values()];
+}
+
+// Return a new allocation list only after validating the entire proposed change.
+function setWindowAllocation(orders,rootId,types,allocations,change){
+ const projectId=String(change.projectId),typeId=String(change.typeId);
+ const next=allocations.filter(a=>String(a.projectId)!==projectId||String(a.typeId)!==typeId);
+ next.push({projectId,typeId,quantity:change.quantity});
+ summarizeWindowTypes(orders,rootId,types,next);
+ return next.filter(a=>a.quantity!==0);
+}
+function snapshotWindowType(type){
+ if(!type||!Number.isSafeInteger(type.revision)||type.revision<1||!type.geometry)throw Error('Некорректная версия типа');
+ return JSON.parse(JSON.stringify(type));
+}
+
+function isCatalogWindowType(type){
+ return Object.hasOwn(type,'planned') || (Number.isSafeInteger(type.revision) && !Array.isArray(type.parts));
+}
+
+function projectWindowCatalog(database,projectId){
+ const orders=new Map(database.orders.map(o=>[String(o.id),o]));
+ const seen=new Set();let id=String(projectId);
+ while(orders.has(id)){
+  if(seen.has(id))throw Error('Цикл проектов');
+  seen.add(id);
+  const o=orders.get(id);
+  const types=Array.isArray(o.windowTypes)?o.windowTypes.filter(isCatalogWindowType):[];
+  const allocations=o.windowAllocations||[];
+  if(types.length||allocations.length||o.parent==null)return {rootId:id,types,allocations};
+  id=String(o.parent);
+ }
+ throw Error('Проект не найден');
+}
+
+function projectMeasurementRows(database,projectId){
+ const id=String(projectId);
+ const catalog=projectWindowCatalog(database,id);
+ summarizeWindowTypes(database.orders,catalog.rootId,catalog.types,catalog.allocations);
+ const project=database.orders.find(o=>String(o.id)===id);
+ const rows=(project.windowTypes||[]).filter(t=>!isCatalogWindowType(t));
+ const types=new Map(catalog.types.map(t=>[String(t.id),t]));
+ for(const allocation of catalog.allocations){
+  if(String(allocation.projectId)!==id||!allocation.quantity)continue;
+  const type=types.get(String(allocation.typeId));
+  if(!Array.isArray(type.geometry?.parts)||!type.geometry.parts.length)throw Error('Сохраните размеры типа «'+type.name+'» в каталоге проекта');
+  rows.push({...type.geometry,id:type.id,name:type.name,count:allocation.quantity});
+ }
+ return rows;
+}
+
+function updateProjectWindowAllocation(database,projectId,typeId,quantity){
+ const c=projectWindowCatalog(database,projectId);
+ const project=database.orders.find(o=>String(o.id)===String(projectId));
+ const owner=database.orders.find(o=>String(o.id)===c.rootId);
+ if(project.archived||owner.archived)throw Error('Архивный проект');
+ const next=setWindowAllocation(database.orders,c.rootId,c.types,c.allocations,{projectId,typeId,quantity});
+ return {...database,orders:database.orders.map(o=>String(o.id)===c.rootId?{...o,windowAllocations:next}:o)};
+}
+
+function addProjectWindowType(database,projectId,type){
+ const c=projectWindowCatalog(database,projectId);
+ if(c.rootId!==String(projectId))throw Error('Тип создается в родительском проекте');
+ const owner=database.orders.find(o=>String(o.id)===c.rootId);
+ if(owner.archived)throw Error('Архивный проект');
+ if(!type||typeof type.id!=='string'||!type.id.trim()||typeof type.name!=='string'||!type.name.trim())throw Error('Укажите название и ID типа');
+ if((owner.windowTypes||[]).some(t=>String(t.id)===type.id))throw Error('Тип с таким ID уже есть');
+ const created={id:type.id,name:type.name.trim(),planned:type.planned??null,revision:1,geometry:null};
+ summarizeWindowTypes(database.orders,c.rootId,[...c.types,created],c.allocations);
+ return {...database,orders:database.orders.map(o=>String(o.id)===c.rootId?{...o,windowTypes:[...(o.windowTypes||[]),created]}:o)};
+}
+if(typeof module!=='undefined')module.exports={summarizeWindowTypes,setWindowAllocation,snapshotWindowType,isCatalogWindowType,projectWindowCatalog,projectMeasurementRows,updateProjectWindowAllocation,addProjectWindowType};

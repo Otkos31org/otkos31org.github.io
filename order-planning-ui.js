@@ -1,0 +1,680 @@
+(function(root){
+'use strict';
+const shared=root.OtOrderShared, model=root.OtOrderPlanning;
+const rub=n=>n===null?'—':Number(n).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';
+const percent=n=>n===null?'—':Number(n).toFixed(2)+' %';
+const labels=['Коммерческое предложение','Карта раскроя','Внутренний расчёт','Заявка поставщику','Справочник'];
+const modes={horizontal:'Горизонтальный',vertical:'Вертикальный',mixed:'Смешанный'};
+const number=(input,label)=>{
+ if(input.value.trim()===''||!Number.isFinite(Number(input.value)))throw Error('Заполните поле: '+label);
+ return Number(input.value);
+};
+function productionPanel(parent,load){
+ const add=(tag,label,host=parent)=>{
+  const el=document.createElement(tag);el.textContent=label;host.append(el);return el;
+ };
+ const panel=add('details','');
+ panel.dataset.productionFinance='';
+ add('summary','Себестоимость по видам работ',panel);
+ const rebuild=add('button','Загрузить позиции расчёта',panel);
+ rebuild.type='button';
+ const form=add('div','',panel);
+ const centres=[['slopes','Откосы'],['sills','Подоконники']];
+ const sources=[['','Без распределения'],...centres];
+ const kinds=[['','Вид затрат не указан'],['materials','Материалы'],['labour','Зарплата'],['transport','Транспорт'],['extras','Доп. расходы']];
+ function select(host,label,options,value=''){
+  const input=add('select','',add('label',label,host));
+  input.setAttribute('aria-label',label);
+  for(const [key,name] of options)input.add(new Option(name,key));
+  input.value=value;
+  return input;
+ }
+ function numeric(host,label){
+  const input=add('input','',add('label',label,host));
+  input.type='number';input.min='0';input.step='any';
+  return ()=>input.value===''?null:number(input,label);
+ }
+ function section(host,name){const fold=add('details','',host);add('summary',name,fold);return fold;}
+ rebuild.onclick=()=>{
+  form.replaceChildren();
+  try{
+   const data=load();
+   add('p',data.label,form);
+   if(data.historic)add('p','Исторически оплаченные работы требуют сверки. В расчёт входят только позиции КП и сметы.',form);
+   const commercial=section(form,'Коммерческие позиции');
+   const offers=data.offers.map(({id,name,offer})=>{
+    const list=section(commercial,name+' · КП '+offer.version);
+    const fields=offer.rows.map(([name,unit,qty,price])=>
+     select(list,name+' · '+qty+' '+unit+' × '+rub(price),sources),
+    );
+    return ()=>({id,offer,centres:fields.map(input=>input.value)});
+   });
+   const purchase=section(form,'Позиции сметы и закупки');
+   const costs=data.costs.map(row=>{
+    const detail=section(purchase,row.name+' · '+rub(row.amount/100));
+    if(row.qty!==undefined)add('p',row.qty+' '+row.unit+' × '+rub(row.price),detail);
+    const category=select(detail,'Вид затрат',kinds,row.category);
+    const centre=select(detail,'Вид работ',[...sources,['common','Общие затраты']],row.centre);
+    return ()=>({...row,category:category.value,centre:centre.value});
+   });
+   const rules=section(form,'Метраж и общие затраты');
+   const metreFields=centres.map(([,label])=>numeric(rules,label+' · оплачиваемые п.м.'));
+   const method=select(rules,'Распределение общих затрат',[
+    ['none','Только в совместном итоге'],['meters','По метражу'],['revenue','По выручке'],
+    ['equal','Поровну'],['manual','По заданным весам'],
+   ],'none');
+   const manual=add('div','',rules);manual.hidden=true;
+   const weightFields=centres.map(([,label])=>numeric(manual,label+' · вес'));
+   method.onchange=()=>{manual.hidden=method.value!=='manual';};
+   const calculate=add('button','Сверить себестоимость и КП',form);calculate.type='button';
+   const result=add('div','',form);result.setAttribute('role','status');
+   form.oninput=()=>result.replaceChildren();
+   calculate.onclick=()=>{
+    result.replaceChildren();
+    try{
+     const current=load();
+     if(JSON.stringify(data)!==JSON.stringify(current))throw Error('Источник расчёта изменился. Загрузите позиции повторно.');
+     const byCentre=fields=>Object.fromEntries(centres.map(([key],i)=>[key,fields[i]()]));
+     const selectedOffers=offers.map(read=>read());
+     const report=model.productionFinance({
+      offers:selectedOffers,costs:costs.map(read=>read()),
+      expectedRevenue:data.revenue,expectedCost:data.total,metres:byCentre(metreFields),
+      allocation:method.value,weights:byCentre(weightFields),
+     });
+     const labels=[
+      ['revenue','Выручка по КП'],['materials','Материалы'],['labour','Зарплата'],
+      ['transport','Транспорт'],['extras','Дополнительные расходы'],['cost','Себестоимость без комиссии'],
+      ['fee','Комиссия'],['fullCost','Себестоимость с комиссией'],['profitBeforeTax','Прибыль до НДС'],
+      ['vat','Включённый НДС'],['profit','Прибыль после НДС'],
+     ];
+     for(const [key,title] of [['total','Совместно'],...centres]){
+      const {margin,unclassifiedCost,...row}=report[key];
+      const block=section(result,title+' · '+rub(row.revenue/100));block.open=key==='total';
+      for(const [field,label] of labels)add('p',label+' · '+rub(row[field]/100),block);
+      if(unclassifiedCost)add('p','Вид затрат не указан · '+rub(unclassifiedCost/100),block);
+      add('p','Маржинальность после НДС · '+percent(margin),block);
+      const per=report.perMetre[key];
+      if(per){
+       const unit=section(block,'На погонный метр · '+per.metres.toLocaleString('ru-RU')+' п.м.');
+       for(const [field,label] of [['revenue','Цена заказчику'],['costWithoutCommission','Себестоимость без комиссии'],
+        ['cost','Себестоимость с комиссией'],['profit','Прибыль после НДС']])add('p',label+' · '+rub(per[field]/100),unit);
+      }
+     }
+     if(!report.splitComplete)add('p','По видам работ показаны распределённые позиции. Осталось распределить: выручка '+rub(report.unassigned.revenue/100)+', затраты '+rub(report.unassigned.cost/100)+'.',result);
+     if(!report.commercialRows.unassigned.length){
+      for(const [key,title] of centres){
+       const rows=report.commercialRows[key];
+       if(!rows.length)continue;
+       const name='КП · '+title;
+       const download=add('button','Скачать '+name,result);
+       download.type='button';
+       download.onclick=()=>{
+        try{
+         if(JSON.stringify(data)!==JSON.stringify(load()))throw Error('Источник расчёта изменился. Загрузите позиции повторно.');
+         const project=data.project+' · '+title;
+         const q=model.quote(rows,{project,version:data.version,mode:'extended',vat:selectedOffers[0].offer.vat});
+         const url=URL.createObjectURL(shared.pdfBytes(shared.renderDocumentPages({quote:q},0)));
+         const link=add('a','',result);
+         link.href=url;link.download=(name+' — '+data.project).replace(/[\\/:*?"<>|]/g,'_')+'.pdf';
+         link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+        }catch(e){add('p',e.message,result);}
+       };
+      }
+     }
+    }catch(e){add('p',e.message,result);}
+   };
+  }catch(e){add('p',e.message,form);}
+ };
+ return panel;
+}
+
+function open(ctx,initial){
+ const d=document.createElement('dialog');
+ d.className='oc-picker';
+ d.dataset.orderPlanning='';
+ function el(tag,text,parent=d){
+  const node=document.createElement(tag);
+  if(text!==undefined)node.textContent=text;
+  parent.append(node);return node;
+ }
+ const fail=e=>{status.textContent=e.message;};
+ const actions=el('div','');
+ const body=el('div','');
+ const status=el('p','');
+ status.setAttribute('role','status');
+ function button(label,fn,parent=body){
+  const b=el('button',label,parent);
+  b.type='button';
+  b.onclick=()=>{try{status.textContent='';fn();}catch(e){fail(e);}};
+  return b;
+ }
+ function fold(parent,label,open=false){
+  const det=el('details','',parent);det.open=open;el('summary',label,det);return det;
+ }
+ function input(parent,label,value,type='number'){
+  const wrap=el('label',label,parent), f=el('input','',wrap);
+  f.type=type;if(type==='number'){f.min='0';f.step='any';f.inputMode='decimal';}
+  f.value=value;
+  f.setAttribute('aria-label',label);
+  return f;
+ }
+ const read=(map)=>Object.fromEntries(Object.entries(map).map(([k,f])=>[k,number(f,f.getAttribute('aria-label'))]));
+ const current=ctx.load;
+ const ownTerms=current().calculationV1?.terms||current().importedTermsV1;
+ const inheritedNorms=ctx.inheritedNorms?.();
+ let cfg=model.terms(ownTerms|| (inheritedNorms?{norms:inheritedNorms}:undefined)), estimates=null;
+ let draft=structuredClone(current().quoteDraftsV1||{mode:'simple',simple:[],extended:[],vat:0});
+ let previewUrl=null;
+ let tab=initial;
+ function clearPreview(){if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}}
+ function render(){
+  clearPreview();
+  body.replaceChildren();
+  for(const [key,b] of Object.entries(nav))b.setAttribute('aria-pressed',String(tab===key));
+  if(tab==='import')return renderImport();
+  if(tab==='plan')return renderPlan();
+  if(tab==='quote')return renderQuote();
+  return renderDocuments();
+ }
+ function select(key){tab=key;render();}
+ const nav={
+  plan:button('Листы и затраты',()=>select('plan'),actions),
+  quote:button('КП и аналитика',()=>select('quote'),actions),
+  docs:button('Предпросмотр PDF',()=>select('docs'),actions),
+ };
+ button('Закрыть',()=>d.close(),d);
+ function committedPlan(){
+  const o=current();let saved=o.calculationV1;
+  const spec=ctx.measure();
+  if(!saved&&o.importedTermsV1){const terms=model.terms(o.importedTermsV1);const plan=model.compare(spec,terms);const chosen=plan.variants.findIndex(v=>v.sheets&&v.format.width===o.importedTermsV1.format);if(chosen<0)throw Error('Исходный формат раскроя недоступен');saved={terms,chosen,measurements:JSON.stringify(spec)};}
+  if(!saved)throw Error('Сохраните выбранный вариант в разделе «Листы и затраты»');
+  if(JSON.stringify(spec)!==saved.measurements)throw Error('Замеры изменились. Сравните форматы и сохраните новый вариант');
+  const key=JSON.stringify(spec)+JSON.stringify(saved.terms);
+  if(estimates?.key!==key)estimates={key,result:model.compare(spec,saved.terms)};
+  const plan=estimates.result;
+  const variant=plan.variants[saved.chosen];
+  if(!variant?.sheets)throw Error('Сохранённый вариант раскроя недоступен');
+  return {plan,variant};
+ }
+ function renderImport(){
+  el('h3','Импорт замеров JSON',body);
+  el('p','Вставьте подтверждённый JSON из чата или выберите файл. Размеры в миллиметрах.',body);
+  const json=el('textarea','',body);json.rows=5;json.setAttribute('aria-label','JSON замеров');
+  const file=el('input','',body);file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label','Файл замеров JSON');
+  file.onchange=async()=>{try{
+   const selected=file.files[0];if(!selected)return;
+   if(selected.size>2000000)throw Error('Файл замеров слишком большой');
+   const data=await selected.text();if(file.files[0]===selected)json.value=data;
+  }catch(e){fail(e);}};
+  const result=el('div','',body);
+  json.oninput=()=>result.replaceChildren();
+  button('Проверить JSON',()=>{
+   const raw=json.value;
+   if(!raw.trim().replace(/^```(?:json)?\s*/i,'').startsWith('{'))throw Error('Ожидается JSON замеров версии 1');
+   const batch=shared.previewMeasurements(raw);
+   if(batch.rows.some(row=>Number(row[3])>1000||row.slice(0,2).some(n=>Number(n)>3000)))throw Error('До 1000 окон одного типа. Стороны свыше 3000 мм добавляйте через конструктор.');
+   result.replaceChildren();
+   el('p',batch.count+' окон · '+batch.meters.toFixed(2)+' п.м. · '+batch.area.toFixed(4)+' м²',result);
+   for(const [i,row] of batch.rows.entries()){
+    const [h,w,left,n,right=left,top=left]=row;
+    el('p','Тип '+(i+1)+' · '+h+'×'+w+' · глубины '+[left,right,top].join(' / ')+' · '+n+' шт.',result);
+   }
+   button('Добавить замеры в заказ',()=>{
+    if(json.value!==raw)throw Error('JSON изменился. Повторите проверку.');
+    ctx.import(batch.rows);
+    d.close();
+   },result);
+  });
+ }
+ function renderPlan(){
+  el('h3','Раскрой и плановая себестоимость',body);
+  const imported=current().importedCostsV1;
+  if(Array.isArray(imported)){
+   const group=fold(body,'Исходная себестоимость заказа');
+   const rows=structuredClone(imported);
+   const savedHistory=structuredClone(current().purchaseDraftAdjustmentsV1||[]);
+   const history=Array.isArray(savedHistory)?savedHistory:[];
+   let originalKey=JSON.stringify(imported);
+   let historyKey=JSON.stringify(savedHistory);
+   const audit=fold(group,'История корректировок затрат');
+   function showAudit(){
+    audit.replaceChildren();el('summary','История корректировок затрат · '+history.length,audit);
+    for(const entry of history.slice().reverse())el('p',entry.reason+(entry.recipient?' · '+(entry.recipient.workerName||entry.recipient.brigadeName||'Без назначения'):'')+' · '+rub(entry.beforeTotal/100)+' → '+rub(entry.afterTotal/100)+(entry.undone?' · отменено':''),audit);
+    const last=history.slice().reverse().find(e=>!e.undone);
+    if(last)button('Отменить последнюю корректировку затрат',()=>{
+     if(JSON.stringify(rows)!==JSON.stringify(last.afterRows))throw Error('Затраты изменились. Автоматическая отмена недоступна.');
+     if(!confirm('Восстановить затраты до корректировки?'))return;
+     rows.splice(0,rows.length,...structuredClone(last.beforeRows));last.undone=true;last.undoneAt=new Date().toISOString();sourceKey='';choices.replaceChildren();preview.replaceChildren();draw();showAudit();
+    },audit);
+   }
+
+   const total=el('p','',group), list=el('div','',group);
+   const refresh=()=>{try{total.textContent='Итого: '+rub(rows.reduce((n,a)=>n+shared.lineCents(a[2],a[3]),0)/100);}catch(e){total.textContent=e.message;}};
+   const draw=()=>{
+    list.replaceChildren();
+    for(const [i,a] of rows.entries()){
+     const detail=fold(list,a[0]||'Новая позиция');
+     for(const [k,label] of ['Название','Единица','Количество','Цена, ₽'].entries()){
+      const f=input(detail,label,a[k],k<2?'text':'number');
+      f.oninput=()=>{a[k]=k<2?f.value:f.value===''?null:Number(f.value);refresh();};
+     }
+     button('Убрать строку',()=>{rows.splice(i,1);draw();},detail);
+    }
+    refresh();
+   };
+   button('+ Позиция затрат',()=>{rows.push(['','шт.',1,0]);draw();},group);
+   const catalog=fold(group,'Добавить из справочника');
+   for(const a of current().importedCatalogV1||[]){
+    button('+ '+a[0]+' · '+rub(a[2]),()=>{rows.push([a[0],a[1],1,a[2]]);draw();},catalog);
+   }
+   const discount=fold(group,'Скидка поставщика');
+   el('p','Выберите только закупочные позиции. Зарплата, транспорт и складские остатки не включаются автоматически.',discount);
+   const method=el('select','',el('label','Способ расчёта',discount));
+   for(const [v,t] of [['percent','Процент'],['fixed','Сумма, ₽'],['unit','Снижение цены за единицу, ₽']])method.add(new Option(t,v));
+   const amount=input(discount,'Величина скидки',0), basis=input(discount,'Основание','','text');
+   const choices=el('div','',discount), preview=el('div','',discount);
+   let selected=[],sourceKey='';
+   button('Выбрать позиции',()=>{
+    choices.replaceChildren();preview.replaceChildren();sourceKey=JSON.stringify(rows);
+    selected=rows.map((r,i)=>{const label=el('label',r[0]+' · '+rub(shared.lineCents(r[2],r[3])/100),choices),c=el('input','',label);c.type='checkbox';return c;});
+   },discount);
+   function supplierPreview(){
+    if(sourceKey!==JSON.stringify(rows))throw Error('Позиции изменились. Повторите выбор.');
+    const ids=selected.flatMap((c,i)=>c.checked?[String(i)]:[]);
+    if(!ids.length)throw Error('Выберите закупочные позиции');
+    const value=number(amount,'скидка');
+    const reason=basis.value.trim();if(!reason)throw Error('Укажите уникальное основание: номер счета и редакцию скидки');
+    if(history.some(e=>!e.undone&&e.domain!=='wage'&&String(e.reason??'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()===reason.normalize('NFKC').replace(/\s+/g,' ').toLowerCase()))throw Error('Скидка с этим основанием уже применена. Сначала отмените её или укажите другое основание.');
+    if(value<=0||(method.value==='percent'&&value>100))throw Error('Проверьте величину скидки');
+    const source=rows.map((r,i)=>({id:String(i),domain:'purchase',qty:r[2],unit:r[1],amount:shared.lineCents(r[2],r[3])}));
+    const p=model.adjustmentPreview(source,[{id:'supplier-preview',domain:'purchase',kind:'discount',mode:method.value,value,base:'original',reason:basis.value,scope:{id:ids}}]);
+    const next=rows.map((r,i)=>p.rows[i].amount===source[i].amount?[...r]:[...r.slice(0,3),p.rows[i].amount/100/r[2]]);
+    if(next.some((r,i)=>shared.lineCents(r[2],r[3])!==p.rows[i].amount))throw Error('Невозможно сохранить точную сумму позиции');
+    return {p,next,key:JSON.stringify({source,ids,value,method:method.value,reason:basis.value})};
+   }
+   button('Предпросмотр скидки',()=>{
+    preview.replaceChildren();const a=supplierPreview();
+    el('p','Исходные затраты: '+rub(a.p.totals.purchase.before/100)+' → '+rub(a.p.totals.purchase.after/100),preview);
+    button('Применить к черновику затрат',()=>{
+     const b=supplierPreview();if(a.key!==b.key)throw Error('Повторите предпросмотр');
+     if(!confirm('Применить скидку к выбранным строкам черновика затрат?'))return;
+     history.push({reason:basis.value.trim(),date:new Date().toISOString(),method:method.value,value:number(amount,'скидка'),beforeRows:structuredClone(rows),afterRows:structuredClone(b.next),beforeTotal:b.p.totals.purchase.before,afterTotal:b.p.totals.purchase.after});
+     rows.splice(0,rows.length,...b.next);showAudit();sourceKey='';choices.replaceChildren();preview.replaceChildren();draw();
+     status.textContent='Скидка применена к черновику. Для записи сохраните исходные затраты.';
+    },preview);
+   },discount);
+   const wage=fold(group,'Дополнительные начисления монтажникам');
+   el('p','Только плановая зарплата. Выберите строки монтажных работ вручную. Выплата не создаётся.',wage);
+   const wageMethod=el('select','',el('label','Способ начисления',wage));
+   for(const [v,t] of [['percent','Процент'],['fixed','Сумма, ₽'],['unit','Надбавка за единицу, ₽']])wageMethod.add(new Option(t,v));
+   const wageValue=input(wage,'Величина начисления',0),wageReason=input(wage,'Основание (премия, сложность, срочность)','','text');
+   const crew=el('select','',el('label','Получатель начисления',wage));
+   crew.add(new Option('Без назначения (план)',''));
+   for(const b of ctx.brigades?.()||[])crew.add(new Option(b.name,String(b.id)));
+   const member=el('select','',el('label','Монтажник',wage));
+   function fillMembers(){
+    member.replaceChildren();member.add(new Option('Вся бригада',''));
+    const b=(ctx.brigades?.()||[]).find(x=>String(x.id)===crew.value);
+    for(const name of new Set([b?.leader,...(b?.members||[])].filter(x=>typeof x==='string'&&x.trim())))member.add(new Option(name,name));
+    member.disabled=!b;
+   }
+   fillMembers();crew.onchange=()=>{fillMembers();wageResult.replaceChildren();};
+   const wageRecipient=input(wage,'Монтажник / бригада (плановое назначение)','','text');
+   const wageWork=input(wage,'Вид работ / помещение','','text');
+   const wageChoices=el('div','',wage),wageResult=el('div','',wage);
+   let wageKey='',wageChecks=[];
+   button('Выбрать работы',()=>{
+    wageChoices.replaceChildren();wageResult.replaceChildren();wageKey=JSON.stringify(rows);
+    wageChecks=rows.map(r=>{const label=el('label',r[0]+' · '+rub(shared.lineCents(r[2],r[3])/100),wageChoices),c=el('input','',label);c.type='checkbox';return c;});
+   },wage);
+   function wagePreview(){
+    if(wageKey!==JSON.stringify(rows))throw Error('Затраты изменились. Повторите выбор.');
+    const ids=wageChecks.flatMap((c,i)=>c.checked?[String(i)]:[]);
+    if(!ids.length)throw Error('Выберите строки зарплаты');
+    const value=number(wageValue,'начисление'),reason=wageReason.value.trim();
+    const brigade=(ctx.brigades?.()||[]).find(b=>String(b.id)===crew.value);
+    if(crew.value&&!brigade)throw Error('Бригада больше не назначена заказу');
+    if(member.value&&(!brigade||![brigade.leader,...(brigade.members||[])].includes(member.value)))throw Error('Монтажник больше не входит в бригаду');
+    const recipient={brigadeId:brigade?String(brigade.id):null,brigadeName:brigade?.name??null,workerName:member.value||null};
+    if(value<=0||!reason)throw Error('Укажите положительную величину и основание');
+    const normalized=x=>String(x??'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+    if(history.some(e=>!e.undone&&e.domain==='wage'&&normalized(e.reason)===normalized(reason)))throw Error('Начисление с таким основанием уже существует');
+    const source=rows.map((r,i)=>({id:String(i),domain:'wage',qty:r[2],unit:r[1],amount:shared.lineCents(r[2],r[3])})).filter(r=>ids.includes(r.id));
+    const p=model.adjustmentPreview(source,[{id:'wage-preview',domain:'wage',kind:'increase',mode:wageMethod.value,value,base:'original',reason,scope:{id:ids}}]);
+    const amounts=new Map(p.rows.map(r=>[r.id,r.amount]));
+    const next=rows.map((r,i)=>amounts.has(String(i))?[...r.slice(0,3),amounts.get(String(i))/100/r[2]]:[...r]);
+    if(next.some((r,i)=>amounts.has(String(i))&&shared.lineCents(r[2],r[3])!==amounts.get(String(i))))throw Error('Невозможно сохранить точность до копейки');
+    return {next,p,reason,value,recipient,ids,key:JSON.stringify({rows,ids,value,reason,recipient,method:wageMethod.value})};
+   }
+   button('Предпросмотр начисления',()=>{
+    wageResult.replaceChildren();const a=wagePreview();
+    el('p','Получатель: '+(a.recipient.workerName||a.recipient.brigadeName||'Не назначен'),wageResult);
+    el('p','Выбранная зарплата: '+rub(a.p.totals.wage.before/100)+' → '+rub(a.p.totals.wage.after/100),wageResult);
+    el('p','Дополнительные затраты: '+rub((a.p.totals.wage.after-a.p.totals.wage.before)/100),wageResult);
+    el('p','Назначение: '+(a.assignment.recipient||'Не распределено')+' · '+(a.assignment.work||'Выбранные работы'),wageResult);
+    button('Применить к плановым затратам',()=>{
+     const b=wagePreview();if(a.key!==b.key)throw Error('Повторите предпросмотр');
+     if(!confirm('Подтвердить дополнительные начисления только в плановой себестоимости?'))return;
+     const sum=rs=>rs.reduce((n,r)=>n+shared.lineCents(r[2],r[3]),0);
+     history.push({domain:'wage',recipient:b.recipient,selectedRows:b.ids.map(i=>structuredClone(rows[Number(i)])),reason:b.reason,date:new Date().toISOString(),method:wageMethod.value,value:b.value,beforeRows:structuredClone(rows),afterRows:structuredClone(b.next),beforeTotal:sum(rows),afterTotal:sum(b.next)});
+     rows.splice(0,rows.length,...b.next);wageKey='';wageChoices.replaceChildren();wageResult.replaceChildren();draw();showAudit();
+    },wageResult);
+   },wage);
+   button('Сохранить исходные затраты',()=>{
+    for(const a of rows){if(!a[0].trim()||!a[1].trim()||!Number.isFinite(a[2])||a[2]<=0||!Number.isFinite(a[3])||a[3]<0)throw Error('Проверьте позиции затрат');}
+    if(JSON.stringify(current().importedCostsV1)!==originalKey||JSON.stringify(current().purchaseDraftAdjustmentsV1||[])!==historyKey)throw Error('Сохраненные затраты изменились. Откройте раздел заново.');
+    ctx.save({importedCostsV1:structuredClone(rows),purchaseDraftAdjustmentsV1:structuredClone(history)});
+    originalKey=JSON.stringify(current().importedCostsV1);historyKey=JSON.stringify(current().purchaseDraftAdjustmentsV1||[]);
+    status.textContent='Исходные затраты и история сохранены.';
+   },group);
+   draw();showAudit();
+  }
+
+  const form=el('div','',body);
+  const formatGroup=fold(form,'Форматы и цены листов');
+  const fields=[];
+  const numericFields=(parent,values,keys)=>Object.fromEntries(keys.map(([k,label])=>[k,input(parent,label,values[k])]));
+  function addFormat(value){
+   const group=fold(formatGroup,value.width+'×'+value.length+' мм',fields.length<2);
+   const item={group,inputs:numericFields(group,value,[['length','Длина листа, мм'],['width','Ширина листа, мм'],
+    ['cost','Закупочная цена листа, ₽'],['sale','Отпускная цена листа, ₽'],['discount','Скидка поставщика, %']])};
+   fields.push(item);
+   button('Убрать формат',()=>{if(fields.length===1)throw Error('Оставьте хотя бы один формат');fields.splice(fields.indexOf(item),1);group.remove();result.replaceChildren();},group);
+  }
+  cfg.formats.forEach(addFormat);
+  button('+ Формат листа',()=>{if(fields.length>=8)throw Error('Максимум 8 вариантов');addFormat({length:3000,width:1500,cost:0,sale:0,discount:0});result.replaceChildren();},formatGroup);
+  const norms=numericFields(fold(form,'Нормы и припуски'),cfg.norms,[['length','Припуск по длине, мм'],
+   ['depth','Припуск по глубине, мм'],['foam','Окон на баллон пены'],['glue','Окон на Cosmofen'],
+   ['tape','Окон на рулон ленты'],['profile','Длина F-профиля, мм'],['allowance','Припуск F-профиля, мм']]);
+  const prices=numericFields(fold(form,'Ставки и закупочные цены'),cfg.prices,[['foam','Пена, ₽/шт.'],
+   ['glue','Cosmofen, ₽/шт.'],['tape','Лента, ₽/шт.'],['bags','Мешок, ₽/шт.'],
+   ['profile','F-профиль, ₽/шт.'],['labor','Монтаж, ₽/п.м.'],['delivery','Доставка, ₽']]);
+  const finance=numericFields(fold(form,'Дополнительные затраты и удержания'),cfg,[['extras','Дополнительные затраты, ₽'],
+   ['fee','Комиссия, %'],['vat','Включённый НДС, %'],['days','Рабочих дней']]);
+  const get=()=>({...read(finance),norms:read(norms),prices:read(prices),formats:fields.map(x=>read(x.inputs))});
+  const result=el('div','',body);
+  form.oninput=()=>result.replaceChildren();
+  const run=()=>{
+   const spec=ctx.measure();
+   cfg=get();
+   const key=JSON.stringify(spec)+JSON.stringify(cfg);
+   const plan=model.compare(spec,cfg);
+   estimates={key,result:plan};
+   show(plan);
+  };
+  const b=button('Сравнить форматы и себестоимость',run);
+  body.insertBefore(b,result);
+  function show(plan){
+   result.replaceChildren();
+   el('p',plan.count+' окон · '+plan.items.length+' деталей · '+plan.meters.toFixed(2)+' п.м. · '+plan.area.toFixed(4)+' м²',result);
+   const valid=plan.variants.filter(x=>x.sheets).sort((a,b)=>a.total-b.total);
+   if(valid.length)el('p','Минимальные плановые затраты: '+valid[0].title+' · '+rub(valid[0].total/100),result);
+   for(const v of plan.variants){
+    const row=fold(result,v.title+(v.error?' · не помещается':' · '+v.sheets.length+' лист. · '+rub(v.total/100)),false);
+    if(v.error){el('p',v.error,row);continue;}
+    el('p','Панели '+rub(v.panel/100)+' · остаток на последнем листе '+Math.round(v.largest.w)+'×'+Math.round(v.largest.h)+' мм',row);
+    el('p',Object.entries(modes).map(([key,title])=>title+' · '+(v.modes[key]?.sheets??'—')).join(' / '),row);
+    for(const a of v.costs)el('p',a.name+' · '+a.qty+' '+a.unit+' · '+rub(a.amount/100),row);
+    const maps=fold(row,'Карты листов и маркировка деталей');
+    maps.addEventListener('toggle',()=>{if(!maps.open||maps.dataset.ready)return;maps.dataset.ready='1';try{const pages=shared.renderDocumentPages({quote:{project:current().name,version:'просчёт'},format:v.format,parts:plan.items.map(x=>({...x,id:x.id+' '+x.label})),sheets:v.sheets,bars:plan.bars},1);for(const [i,page] of pages.entries()){const image=el('img','',maps);image.alt='Карта раскроя, страница '+(i+1);image.style.cssText='display:block;width:100%;height:auto';const reader=new FileReader();reader.onload=()=>{image.src=reader.result;};reader.readAsDataURL(new Blob([page.bytes],{type:'image/jpeg'}));}}catch(e){el('p',e.message,maps);}});
+
+    button('Сохранить вариант '+v.title,()=>{
+     const latest=ctx.measure();
+     if(JSON.stringify(latest)+JSON.stringify(get())!==estimates.key)throw Error('Данные изменились. Повторите сравнение.');
+     const o=current();
+     ctx.save({calculationV1:{terms:cfg,chosen:v.index,measurements:JSON.stringify(latest)},
+      cuttingSettings:{...o.cuttingSettings,width:v.format.length,height:v.format.width}});
+     status.textContent='Выбран формат '+v.title+' · '+rub(v.total/100);
+    },row);
+   }
+  }
+  if(estimates&&estimates.key===JSON.stringify(ctx.measure())+JSON.stringify(cfg))show(estimates.result);else if(current().importedTermsV1){try{run();}catch(e){fail(e);}}
+  const persisted=current().calculationV1;
+  if(persisted){
+   const f=persisted.terms.formats[persisted.chosen];
+   if(f)el('p','Сохранённый формат: '+f.width+'×'+f.length+' мм',body);
+  }
+ }
+ function renderQuote(){
+  el('h3','Просчёт и коммерческие предложения',body);
+  const group=el('div','',body);
+  for(const [key,title] of [['simple','Простое КП'],['extended','Расширенное КП']]){
+   const b=button(title,()=>{draft.mode=key;render();},group);
+   b.setAttribute('aria-pressed',String(draft.mode===key));
+  }
+  const vat=input(body,'НДС в КП, %',draft.vat);
+  const list=fold(body,'Позиции черновика',true);
+  const lines=draft[draft.mode];
+  const categoryOptions=[['other','Не определена'],['work','Работы'],['material','Материалы'],['transport','Транспорт'],['extra','Дополнительные расходы']];
+  draft.categories??={};
+  const categories=draft.categories[draft.mode]??=[];
+  if(categories.length!==lines.length){categories.length=0;categories.push(...lines.map(()=> 'other'));}
+  function addRows(rows,category='other'){for(const row of rows){lines.push(row);categories.push(category);}}
+
+  const summary=el('div','',body);
+  function refresh(){
+   summary.replaceChildren();
+   const saved=current().quoteVersionsV1?.at(-1);
+   if(saved)el('p','Зафиксировано КП №'+saved.version+' · '+rub(saved.total),summary);
+   let offer;
+   try{offer=model.quote(lines,{project:current().name,version:'черновик',mode:draft.mode,vat:draft.vat});}catch(e){el('p',e.message,summary);return;}
+   el('p','Черновик КП · '+rub(offer.total),summary);
+   try{
+    const {plan,variant}=committedPlan(), f=model.finance(offer.total,variant.total,{...plan.config,fee:draft.fee??plan.config.fee,vat:draft.vat});
+    const metrics=[['Затраты плана',rub(f.cost)],['Комиссия',rub(f.fee)],['Включённый НДС',rub(f.vat)],
+     ['Плановая прибыль',rub(f.profit)],['Маржа от выручки',percent(f.margin)],['За рабочий день',rub(f.perDay)]];
+    for(const [label,value] of metrics)el('p',label+' · '+value,summary);
+   }catch(e){el('p',e.message,summary);}
+   const historical=current().importedCostsV1;
+   if(Array.isArray(historical)){
+    const cents=historical.reduce((sum,a)=>sum+shared.lineCents(a[2],a[3]),0);
+    const f=model.finance(offer.total,cents,{...cfg,vat:draft.vat,fee:draft.fee??cfg.fee});
+    const group=fold(summary,'Аналитика по исходной себестоимости',true);
+    for(const [label,value] of [['Затраты',rub(f.cost)],['Комиссия',rub(f.fee)],['НДС',rub(f.vat)],['Прогноз прибыли',rub(f.profit)],['Маржинальность',percent(f.margin)]])el('p',label+' · '+value,group);
+   }
+   const actual=ctx.profit();
+   el('p','По подтверждённым работам · '+rub(actual.current)+' · маржа '+percent(actual.current===null||!actual.earned?null:actual.current/actual.earned*100),summary);
+  }
+  vat.oninput=()=>{draft.vat=vat.value===''?null:Number(vat.value);refresh();};
+  for(const [i,row] of lines.entries()){
+   const detail=fold(list,(row[0]||'Позиция '+(i+1))+' · '+rub(Number(row[2])*Number(row[3])));
+   for(const [k,label] of ['Название','Единица','Количество','Цена, ₽'].entries()){
+    const f=input(detail,label,row[k],k<2?'text':'number');
+    f.oninput=()=>{row[k]=k<2?f.value:f.value===''?null:Number(f.value);refresh();};
+   }
+   const category=el('select','',el('label','Категория',detail));
+   for(const [v,t] of categoryOptions)category.add(new Option(t,v));
+   category.value=categories[i];category.onchange=()=>{categories[i]=category.value;render();};
+   button('Убрать строку',()=>{lines.splice(i,1);categories.splice(i,1);render();},detail);
+  }
+  button('+ Строка КП',()=>{addRows([['','шт.',1,0]]);render();},list);
+  if(current().importedCatalogV1?.length){
+   const catalog=fold(list,'Позиции из импортированного справочника');
+   for(const a of current().importedCatalogV1)button('+ '+a[0]+' · '+rub(a[3]),()=>{addRows([[a[0],a[1],1,a[3]]]);render();},catalog);
+  }
+
+  button('Добавить объём работ',()=>{
+   const rows=ctx.works();
+   if(!rows.length)throw Error('Сначала добавьте оконные замеры');
+   addRows(rows,'work');render();
+  },list);
+  button('Добавить материалы из выбранного раскроя',()=>{
+   const {variant}=committedPlan();
+   addRows(variant.costs.filter(a=>a.category==='Материалы').map(a=>[a.name,a.unit,a.qty,a.sale]),'material');
+   render();
+  },list);
+  button('+ Транспорт',()=>{addRows([['Транспорт','усл.',1,0]],'transport');render();},list);
+  button('+ Дополнительные расходы',()=>{addRows([['Дополнительные расходы','усл.',1,0]],'extra');render();},list);
+  const history=Array.isArray(draft.adjustments)?draft.adjustments:[];
+  const log=fold(body,'История корректировок · '+history.length);
+  for(const entry of history.slice().reverse()){
+   el('p',entry.date+' · '+entry.reason+' · '+rub(entry.beforeTotal/100)+' → '+rub(entry.afterTotal/100)+(entry.undone?' · отменено':''),log);
+  }
+  const last=history.at(-1);
+  if(last&&!last.undone&&last.mode===draft.mode){
+   button('Отменить последнюю корректировку',()=>{
+    if(JSON.stringify(lines)!==JSON.stringify(last.afterRows)||(draft.fee??cfg.fee)!==last.afterFee)throw Error('Черновик изменился. Автоматическая отмена недоступна.');
+    if(!confirm('Восстановить предыдущие цены и комиссию в черновике?'))return;
+    draft[draft.mode]=structuredClone(last.beforeRows);draft.fee=last.beforeFee;
+    draft.adjustments=history.map((e,i)=>i===history.length-1?{...e,undone:true,undoneAt:new Date().toISOString()}:e);
+    render();
+   },log);
+  }
+  const adjust=fold(body,'Корректировка коммерческой стоимости');
+  const fee=input(adjust,'Комиссия от выручки, %',draft.fee??cfg.fee);
+  el('p','Комиссия независима от цены КП и НДС. Для отключения укажите 0%.',adjust);
+  const feeValue=()=>{const f=number(fee,'комиссия');if(f<0||f>100)throw Error('Комиссия от 0 до 100%');return f;};
+  const kind=el('select','',adjust);
+  kind.add(new Option('Скидка','discount'));kind.add(new Option('Надбавка','increase'));
+  const method=el('select','',adjust);
+  for(const [v,t] of [['percent','Процент'],['fixed','Сумма, ₽'],['unit','Изменение ставки, ₽/ед.']])method.add(new Option(t,v));
+  const value=input(adjust,'Величина корректировки',0);
+  const reason=input(adjust,'Основание','','text');
+  const scope=el('select','',adjust);scope.setAttribute('aria-label','Область корректировки');
+  for(const [v,t] of [['all','Всё КП'],['work','Работы'],['material','Материалы'],['transport','Транспорт'],['extra','Дополнительные расходы'],['selected','Выбранные позиции']])scope.add(new Option(t,v));
+  const targets=fold(adjust,'Позиции и категории',false);
+  const fields=lines.map((r,i)=>{
+   const item=fold(targets,r[0]||'Позиция '+(i+1));
+   const label=el('label','Включить в выбранные позиции',item),check=el('input','',label);check.type='checkbox';check.checked=true;
+   const category=el('select','',item);category.setAttribute('aria-label','Категория позиции '+(i+1));
+   for(const [v,t] of [['other','Не определена'],['work','Работы'],['material','Материалы'],['transport','Транспорт'],['extra','Дополнительные расходы']])category.add(new Option(t,v));
+   category.value=categories[i];category.onchange=()=>{categories[i]=category.value;result.replaceChildren();};
+   return {check,category};
+  });
+  scope.onchange=()=>{targets.open=scope.value!=='all';result.replaceChildren();};
+  el('p','Для скидки по категории укажите её у нужных строк. Категории не угадываются по названию.',adjust);
+  const result=el('div','',adjust);
+  function calculateAdjustment(){
+   model.quote(lines,{mode:draft.mode,vat:draft.vat});
+   const source=lines.map((r,i)=>({id:String(i),domain:'commercial',qty:r[2],unit:r[1],amount:shared.lineCents(r[2],r[3])}));
+   const newFee=feeValue();
+   const ids=fields.flatMap((f,i)=>scope.value==='all'||(scope.value==='selected'?f.check.checked:f.category.value===scope.value)?[String(i)]:[]);
+   if(!ids.length&&number(value,'корректировка')!==0)throw Error('Выберите позиции или назначьте категорию');
+   const p=model.adjustmentPreview(source,number(value,'корректировка')===0?[]:[{id:'preview',domain:'commercial',kind:kind.value,mode:method.value,value:number(value,'корректировка'),scope:{id:ids},base:'original',reason:reason.value}]);
+   const next=lines.map((r,i)=>p.rows[i].amount===source[i].amount?[...r]:[...r.slice(0,3),p.rows[i].amount/100/r[2]]);
+   const q=model.quote(next,{mode:draft.mode,vat:draft.vat});
+   if(Math.round(q.total*100)!==p.totals.commercial.after)throw Error('Цена единицы не сохраняет итог до копейки');
+   return {next,p,newFee,signature:JSON.stringify({lines,ids,categories,newFee,kind:kind.value,mode:method.value,value:value.value,reason:reason.value,vat:draft.vat})};
+  }
+  button('Сравнить стоимость',()=>{
+   result.replaceChildren();
+   const a=calculateAdjustment();
+   el('p','Было '+rub(a.p.totals.commercial.before/100)+' → '+rub(a.p.totals.commercial.after/100),result);
+   el('p','Внутренняя себестоимость не меняется. Согласованное КП не изменяется.',result);
+   try{
+    const {plan,variant}=committedPlan();
+    const config={...plan.config,vat:draft.vat,fee:draft.fee??plan.config.fee};
+    const before=model.finance(a.p.totals.commercial.before/100,variant.total,config),after=model.finance(a.p.totals.commercial.after/100,variant.total,{...config,fee:a.newFee});
+    for(const [label,x,y] of [['Себестоимость',rub(before.cost),rub(after.cost)],['Комиссия',rub(before.fee),rub(after.fee)],['НДС',rub(before.vat),rub(after.vat)],['Прибыль',rub(before.profit),rub(after.profit)],['Маржа',percent(before.margin),percent(after.margin)],['Цена за п.м.',rub(plan.meters?before.revenue/plan.meters:null),rub(plan.meters?after.revenue/plan.meters:null)]])el('p',label+' · '+x+' → '+y,result);
+   }catch(e){el('p','Финансовое сравнение недоступно: '+e.message,result);}
+
+   button('Применить к черновику',()=>{
+    const b=calculateAdjustment();
+    if(a.signature!==b.signature)throw Error('Данные изменились. Повторите сравнение.');
+    if(!confirm('Применить корректировку только к черновику КП?'))return;
+    if(JSON.stringify(lines)===JSON.stringify(b.next)&&(draft.fee??cfg.fee)===b.newFee)throw Error('Нет изменений');
+    draft.adjustments=[...history,{date:new Date().toISOString(),mode:draft.mode,reason:reason.value.trim()||'Изменение комиссии',beforeRows:structuredClone(lines),afterRows:structuredClone(b.next),beforeFee:draft.fee??cfg.fee,afterFee:b.newFee,beforeTotal:b.p.totals.commercial.before,afterTotal:b.p.totals.commercial.after,details:b.p.history}];
+    draft[draft.mode]=b.next;draft.fee=b.newFee;render();
+   },result);
+  },adjust);
+  button('Сохранить черновик',()=>{
+   model.quote(lines,{project:current().name,version:'черновик',mode:draft.mode,vat:draft.vat});
+   ctx.save({quoteDraftsV1:draft});status.textContent='Черновик сохранён';
+  });
+  button('Зафиксировать версию КП',()=>{
+   const o=current(), versions=o.quoteVersionsV1||[];
+   const snapshot={...model.quote(lines,{project:o.name,version:(versions.at(-1)?.version??0)+1,mode:draft.mode,vat:draft.vat}),fee:draft.fee??cfg.fee};
+   if(!confirm('Сохранить новую версию КП №'+snapshot.version+'?'))return;
+   ctx.save({quoteDraftsV1:draft,quoteVersionsV1:[...versions,snapshot]});
+   status.textContent='КП №'+snapshot.version+' зафиксировано';
+   refresh();
+  });
+  refresh();
+  const analysis=productionPanel(body,()=>{
+   const order=current();
+   const offer=version.value==='saved'?model.orderQuote(order):
+    {...model.quote(lines,{project:order.name,version:'черновик',mode:draft.mode,vat:draft.vat}),fee:draft.fee??cfg.fee};
+   const source=Array.isArray(order.importedCostsV1)?model.productionCostSource({order}):
+    model.productionCostSource({plan:committedPlan().variant});
+   return {project:order.name,version:offer.version,offers:[{id:order.id,name:order.name,offer}],revenue:shared.lineCents(1,offer.total),
+    costs:source.rows,total:source.total,historic:!!order.importedPaidWorksV1?.length,
+    label:(version.value==='saved'?'Зафиксированное КП':'Черновик КП')+
+     (Array.isArray(order.importedCostsV1)?' и исходная себестоимость':' и сохранённая смета')};
+  });
+  const versionLabel=el('label','Версия для сверки',analysis);
+  analysis.querySelector('summary').after(versionLabel);
+  const version=el('select','',versionLabel);
+  if(current().quoteVersionsV1?.length)version.add(new Option('Зафиксированное КП','saved'));
+  version.add(new Option('Черновик КП','draft'));
+  version.onchange=()=>analysis.querySelector('button').click();
+ }
+ function renderDocuments(){
+  el('h3','Документы заказа',body);
+  const o=current();
+  const versions=o.quoteVersionsV1||[];
+  const version=el('select','',body);
+  version.setAttribute('aria-label','Версия КП для PDF');
+  for(const q of [...versions].reverse())version.add(new Option('КП №'+q.version+' · '+rub(q.total),String(q.version)));
+  if(o.commercialOffer)version.add(new Option('Ранее сохранённое КП','legacy'));
+  version.add(new Option('Текущий черновик','draft'));
+  const documentType=el('select','',body);
+  documentType.setAttribute('aria-label','Документ PDF');
+  labels.forEach((name,i)=>documentType.add(new Option(name,String(i))));
+  const screen=document.createElement('div');
+  function selectedQuote(){
+   if(version.value==='legacy'){
+    const a=ctx.legacy();
+    return {project:o.name,version:'сохранённая',rows:a.lines.map(x=>[x.name,x.unit,x.quantity,x.amount/100/x.quantity]),
+     discount:a.discount/100,total:a.total/100,vat:0};
+   }
+   return versions.find(q=>String(q.version)===version.value)||
+    model.quote(draft[draft.mode],{project:o.name,version:'черновик',mode:draft.mode,vat:draft.vat});
+  }
+  function payload(i){
+   if(i===0)return {quote:selectedQuote()};
+   const {plan,variant}=committedPlan();
+   let quote={project:o.name,version:'просчёт'};
+   if(i===2)quote=selectedQuote();
+   const costs=variant.costs.map(a=>[null,o.id,a.name,a.category,a.qty,a.unit,a.price]);
+   const catalog=variant.costs.map(a=>[a.name,a.unit,a.price,a.sale,a.category]);
+   return {quote,format:variant.format,parts:plan.items.map(x=>({...x,id:x.id+' '+x.label})),sheets:variant.sheets,
+    bars:plan.bars,costs,catalog,finance:i===2?model.finance(quote.total,variant.total,{...plan.config,vat:quote.vat??plan.config.vat,fee:quote.fee??(version.value==='draft'?draft.fee:undefined)??plan.config.fee}):null};
+  }
+  function clear(){clearPreview();screen.replaceChildren();}
+  version.onchange=documentType.onchange=clear;
+  const renderPdf=()=>{
+   const i=Number(documentType.value);
+   return shared.renderDocumentPages(payload(i),i);
+  };
+  button('Открыть предпросмотр',()=>{
+   clear();
+   const pages=renderPdf();
+   const info=el('p','',screen);
+   const image=el('img','',screen);image.alt='Страница документа';image.style.cssText='display:block;width:100%;height:auto';
+   let index=0;
+   const move=()=>{
+    clearPreview();
+    previewUrl=URL.createObjectURL(new Blob([pages[index].bytes],{type:'image/jpeg'}));
+    image.src=previewUrl;info.textContent='Страница '+(index+1)+' из '+pages.length;
+    previous.disabled=index===0;next.disabled=index===pages.length-1;
+   };
+   const previous=button('‹ Предыдущая',()=>{index--;move();},screen);
+   const next=button('Следующая ›',()=>{index++;move();},screen);
+   move();
+  });
+  button('Скачать PDF',()=>{
+   const i=Number(documentType.value);
+   const url=URL.createObjectURL(shared.pdfBytes(renderPdf()));
+   const a=document.createElement('a');
+   a.href=url;
+   a.download=(labels[i]+' — '+o.name).replace(/[\\/:*?"<>|]/g,'_')+'.pdf';
+   d.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  });
+  body.append(screen);
+ }
+ d.onclose=()=>{clearPreview();d.remove();};
+ try{render();document.body.append(d);d.showModal();}
+ catch(e){d.remove();throw e;}
+}
+root.OtOrderPlanningUI={open,productionPanel};
+})(globalThis);

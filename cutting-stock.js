@@ -1,0 +1,115 @@
+(function(root){
+'use strict';
+function resolve({materials,report,bindings,ledger,location,width,height}){
+ if(report.issues.length)throw Error('Исправьте ошибки складского журнала');
+ if(!location||![width,height].every(n=>Number.isFinite(n)&&n>0))throw Error('Укажите склад и размер листа');
+ if(String(location).startsWith('prepared:'))throw Error('Готовые детали нельзя использовать как сырьё для раскроя');
+ const costs={},stock={},remnants=[];const ids=new Set();
+ for(const [type,id] of Object.entries(bindings)){
+ if(ids.has(id))throw Error('Выберите разные материалы');ids.add(id);
+ const m=materials.find(x=>x.id===id),r=report.rows.find(x=>x.id===id);
+ if(!m||!r)throw Error('Материал отсутствует на складе: '+type);
+ const u=root.otMaterialCore.units(m).find(x=>['м²','м2'].includes(x.name));if(!u||!Number.isFinite(u.factor)||u.factor<=0)throw Error('Нет единицы площади');
+ const sheetArea=width*height/1e6;
+ if(Math.abs(u.factor-sheetArea)>1e-8)throw Error('Размер листа не соответствует площади складской единицы материала: '+type);
+ const area=(r.locations[location]||0)*u.factor;
+ const active=ledger.items.filter(x=>['available','reserved'].includes(x.status)&&(x.materialId===id||(!x.materialId&&x.material===type)));
+ if(active.some(x=>!x.materialId||!x.location))throw Error('Уточните материал и склад старых остатков');
+ const local=active.filter(x=>x.location===location);
+ const retained=local.reduce((n,x)=>n+(x.cells?x.cells.reduce((a,c)=>a+c.w*c.h,0):x.width*x.height)/1e6,0);
+ if(!Number.isFinite(area)||!Number.isFinite(retained)||area+1e-8<retained)throw Error('Остатки превышают складской запас');
+ costs[type]=r.average/u.factor;stock[type]=Math.floor((area-retained+1e-8)/(width*height/1e6));remnants.push(...local.filter(x=>x.status==='available').map(x=>({...x,material:type})));
+ }
+ return {costs,stock,remnants};
+}
+function shortage({required,available,incoming=0}){
+ if(![required,available,incoming].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Некорректное количество целых листов');
+ const missing=Math.max(0,required-available);
+ return {missing,toPurchase:Math.max(0,missing-incoming)};
+}
+function allocate({available,incoming=0,demands}){
+ if(![available,incoming].every(n=>Number.isSafeInteger(n)&&n>=0)||!Array.isArray(demands))throw Error('Некорректный запас');
+ const seen=new Set();
+ return demands.map(d=>{
+ if(d.orderId==null||seen.has(String(d.orderId))||!Number.isSafeInteger(d.required)||d.required<0)throw Error('Некорректная потребность заказа');
+ seen.add(String(d.orderId));
+ const onHand=Math.min(available,d.required);available-=onHand;
+ const expected=Math.min(incoming,d.required-onHand);incoming-=expected;
+ return {...d,onHand,expected,toPurchase:d.required-onHand-expected};
+ });
+}
+function pendingSheets({journal,material,location,baseQuantity}){
+ return journal.filter(t=>t.kind==='purchase'&&!t.done&&t.materialId===material.id&&t.location===location).reduce((n,t)=>{
+ const q=baseQuantity(t,material);
+ if(!Number.isFinite(q)||q<=0)throw Error('Некорректная ожидаемая закупка');
+ return n+(Math.abs(q-Math.round(q))<1e-8?Math.round(q):0);
+ },0);
+}
+function purchaseGroup({journal,needs,requestId,supplier,lines,baseQuantity}){
+ if(!Array.isArray(journal)||!Array.isArray(lines)||!lines.length||typeof requestId!=='string'||!requestId.trim()||typeof supplier!=='string'||!supplier.trim())throw Error('Некорректная заявка');
+ if(journal.some(t=>t.purchaseGroupId===requestId))throw Error('Заявка уже создана');
+ if(!needs||needs.issues.length)throw Error('Ошибки складского журнала');
+ const seen=new Set(), ids=new Set(journal.map(t=>String(t.id)));
+ const additions=lines.map(t=>{
+ const key=String(t.materialId),need=needs.rows.find(n=>String(n.id)===key);
+ if(t.id==null||!String(t.id).trim()||t.materialId==null||!String(t.materialId).trim()||ids.has(String(t.id))||seen.has(key)||!need||t.kind!=='purchase'||t.orderId!=null||t.done!==false||t.paid!==false||t.counterparty!==supplier||!t.location||!t.date||!Number.isFinite(t.amount)||t.amount<0)throw Error('Некорректная позиция заявки');
+ const q=baseQuantity(t,need);
+ if(!Number.isFinite(need.deficit)||need.deficit<=0||!Number.isFinite(q)||q<=0||q>need.deficit+1e-9)throw Error('Потребность изменилась');
+ seen.add(key);ids.add(String(t.id));
+ return {...t,purchaseGroupId:requestId};
+ });
+ return [...journal,...additions];
+}
+function allocateDemand({available,incoming=0,demands}){
+ const scale=1000000;
+ const units=n=>{if(typeof n!=='number'||!Number.isFinite(n)||n<0||!Number.isSafeInteger(Math.round(n*scale)))throw Error('Некорректное количество материала');return Math.round(n*scale);};
+ if(!Array.isArray(demands))throw Error('Некорректный список потребностей');
+ const seen=new Set();let stock=units(available),pending=units(incoming);
+ return demands.map(d=>{if(d.orderId==null||seen.has(String(d.orderId)))throw Error('Повторяющийся заказ');seen.add(String(d.orderId));const required=units(d.required),onHand=Math.min(stock,required);stock-=onHand;const expected=Math.min(pending,required-onHand);pending-=expected;return {...d,required:required/scale,onHand:onHand/scale,expected:expected/scale,toPurchase:(required-onHand-expected)/scale};});
+}
+function jointPurchaseDraft({planId,lines}){
+ if(typeof planId!=='string'||!planId.trim()||!Array.isArray(lines)||!lines.length)throw Error('Некорректный план закупки');
+ const seen=new Set(),groups=new Map();
+ for(const l of lines){
+ if(l.materialId==null||!String(l.materialId).trim()||typeof l.supplier!=='string'||!l.supplier.trim()||typeof l.location!=='string'||!l.location.trim()||l.location.startsWith('prepared:'))throw Error('Укажите материал, поставщика и склад');
+ const key=String(l.materialId);if(seen.has(key))throw Error('Материал повторяется');seen.add(key);
+ for(const k of ['required','available','incoming','price'])if(typeof l[k]!=='number'||!Number.isFinite(l[k])||l[k]<0)throw Error('Некорректная потребность или цена');
+ const qty=Math.max(0,Math.round((l.required-l.available-l.incoming)*1e6)/1e6);if(!qty)continue;
+ const amount=Math.round(qty*l.price*100);if(!Number.isSafeInteger(amount))throw Error('Сумма превышает точность');
+ const supplier=l.supplier.trim(),group=groups.get(supplier)||{supplier,requestId:JSON.stringify(['joint',planId,supplier]),lines:[],total:0};
+ group.lines.push({...l,qty,amount});group.total+=amount;if(!Number.isSafeInteger(group.total))throw Error('Сумма превышает точность');groups.set(supplier,group);
+ }
+ return [...groups.values()];
+}
+function appendJointPurchases({journal,planId,groups,makeLine}){
+ if(!Array.isArray(journal)||!Array.isArray(groups)||!groups.length||typeof makeLine!=='function'||typeof planId!=='string'||!planId.trim())throw Error('Некорректная заявка');
+ if(journal.some(t=>t.jointEstimateId===planId&&t.kind==='purchase'))throw Error('Закупка по этому плану уже создана');
+ const ids=new Set(journal.map(t=>String(t.id))),materials=new Set(),requests=new Set(),additions=[];
+ for(const g of groups){
+ if(g.requestId!==JSON.stringify(['joint',planId,g.supplier])||requests.has(g.requestId)||journal.some(t=>t.purchaseGroupId===g.requestId)||!Array.isArray(g.lines)||!g.lines.length)throw Error('Повторная или некорректная заявка');
+ requests.add(g.requestId);
+ for(const l of g.lines){
+ const key=String(l.materialId);if(materials.has(key)||l.materialId==null||!Number.isFinite(l.qty)||l.qty<=0||!Number.isSafeInteger(l.amount)||l.amount<0)throw Error('Некорректная позиция');
+ const t=makeLine(l,g);
+ if(!t||t.id==null||ids.has(String(t.id))||t.kind!=='purchase'||t.done!==false||t.paid!==false||t.orderId!=null||String(t.materialId)!==key||t.counterparty!==g.supplier||t.location!==l.location||!Number.isFinite(t.amount)||Math.round(t.amount*100)!==l.amount)throw Error('Некорректная транзакция закупки');
+ ids.add(String(t.id));materials.add(key);additions.push({...t,purchaseGroupId:g.requestId,jointEstimateId:planId});
+ }
+ }
+ return [...journal,...additions];
+}
+function splitConsumable({required,weights,average,factor,available}){
+ const scale=1000000;
+ if(![required,average,available].every(n=>Number.isFinite(n)&&n>=0)||!Number.isFinite(factor)||factor<=0||!Array.isArray(weights)||!weights.length)throw Error('Некорректная потребность расходника');
+ const seen=new Set();for(const p of weights){if(p.orderId==null||seen.has(String(p.orderId))||!Number.isFinite(p.weight)||p.weight<0)throw Error('Некорректное распределение');seen.add(String(p.orderId));}
+ const total=weights.reduce((n,p)=>n+p.weight,0),qty=Math.round(required*scale);
+ if(!Number.isSafeInteger(qty)||Math.abs(qty/scale-required)>1e-9||!Number.isFinite(total)||total<=0||required>available*factor+1e-9)throw Error('Недостаточно запаса или нет базы распределения');
+ const shares=weights.map((p,i)=>({...p,i,raw:qty*p.weight/total}));
+ let left=qty-shares.reduce((n,p)=>n+Math.floor(p.raw),0);
+ shares.sort((a,b)=>(b.raw%1)-(a.raw%1)||a.i-b.i);for(const p of shares)p.qty=(Math.floor(p.raw)+(left-->0?1:0))/scale;
+ const cents=Math.round(required/factor*average*100);if(!Number.isSafeInteger(cents))throw Error('Некорректная себестоимость');
+ const positive=shares.filter(p=>p.qty>0).map(p=>({...p,raw:p.qty/required*cents}));left=cents-positive.reduce((n,p)=>n+Math.floor(p.raw),0);
+ positive.sort((a,b)=>(b.raw%1)-(a.raw%1)||a.i-b.i);for(const p of positive)p.amount=(Math.floor(p.raw)+(left-->0?1:0))/100;
+ return positive.sort((a,b)=>a.i-b.i).map(({orderId,qty,amount})=>({orderId,qty,amount}));
+}
+root.OtCutStock={splitConsumable,appendJointPurchases,jointPurchaseDraft,allocateDemand,resolve,shortage,allocate,pendingSheets,purchaseGroup};
+})(globalThis);

@@ -1,0 +1,228 @@
+(function(root){
+'use strict';
+// All money is stored as integer kopecks. Rows represent existing ledger entries,
+// not new transactions. An entry must belong to exactly one cost centre.
+function breakdown(entries){
+ if(!Array.isArray(entries))throw Error('Некорректный журнал');
+ const seen=new Set(), centres={slopes:{revenue:0,cost:0},sills:{revenue:0,cost:0}};
+ for(const e of entries){
+  if(!e||typeof e.id!=='string'||!e.id.trim()||seen.has(e.id))throw Error('Повтор или отсутствие ID транзакции');
+  seen.add(e.id);
+  if(!['slopes','sills'].includes(e.centre))throw Error('Не назначен вид работ: откосы или подоконники');
+  if(!['revenue','cost'].includes(e.kind)||!Number.isSafeInteger(e.amount)||e.amount<0)throw Error('Некорректная финансовая строка');
+  const c=centres[e.centre];
+  if(!Number.isSafeInteger(c[e.kind]+e.amount))throw Error('Переполнение суммы');
+  c[e.kind]+=e.amount;
+ }
+ for(const c of Object.values(centres))c.profit=c.revenue-c.cost;
+ const total={revenue:centres.slopes.revenue+centres.sills.revenue,cost:centres.slopes.cost+centres.sills.cost};
+ if(!Number.isSafeInteger(total.revenue)||!Number.isSafeInteger(total.cost))throw Error('Переполнение суммы');
+ total.profit=total.revenue-total.cost;
+ if(!Number.isSafeInteger(total.profit))throw Error('Переполнение прибыли');
+ return {slopes:centres.slopes,sills:centres.sills,total};
+}
+// Read-only projection. Payment, salary payout and stock purchase are cash flows,
+// not second cost entries. Unknown cost centres remain visibly unresolved.
+function previewJournal(entries,lineCents){
+ if(!Array.isArray(entries)||typeof lineCents!=='function')throw Error('Некорректный журнал');
+ const relevant=new Set(['accrual','salaryPlan','stockOut','stockReturn','expense','tax','orderDiscount']);
+ const rows=[],unclassified=[],seen=new Set();
+ const categories={stockOut:'materials',salaryPlan:'labour',expense:'expenses',tax:'tax'};
+ const sourceWorks=new Map(entries.filter(t=>t?.kind==='accrual').map(t=>[String(t.id),t]));
+ for(const t of entries){
+  if(!t||!relevant.has(t.kind))continue;
+  const id=String(t.id??'');
+  if(!id.trim()||seen.has(id))throw Error('Повтор или отсутствие ID транзакции');
+  seen.add(id);
+  const parent=sourceWorks.get(String(t.workId??''));
+  const linked=parent&&t.orderId!=null&&parent.orderId!=null&&String(t.orderId)===String(parent.orderId)&&['salaryPlan','stockOut'].includes(t.kind);
+  const centre=t.financeCentre||(linked?parent.financeCentre:undefined);
+  const conflict=linked&&t.financeCentre&&parent.financeCentre&&t.financeCentre!==parent.financeCentre;
+  if(conflict||t.kind==='orderDiscount'||t.kind==='stockReturn'||(t.kind==='stockOut'&&t.done===true&&t.stockCost==null)||!['slopes','sills'].includes(centre)){
+   unclassified.push({id:t.id,kind:t.kind});continue;
+  }
+  const amount=lineCents(t);
+  if(!Number.isSafeInteger(amount)||amount<0)throw Error('Некорректная сумма журнала');
+  rows.push({id,centre,kind:t.kind==='accrual'?'revenue':'cost',amount,category:t.kind==='expense'?(t.costType==='commission'?'commission':t.article==='Транспорт'?'transport':'expenses'):categories[t.kind]});
+ }
+ // Resolve discounts only through their original work, never through a guessed centre.
+ const work=new Map(rows.filter(r=>r.kind==='revenue').map(r=>[r.id,r]));
+ const resolved=new Set();
+ const originals=new Map(entries.filter(t=>t&&['accrual','stockOut'].includes(t.kind)).map(t=>[String(t.id),t]));
+ const sameOrder=(t,id)=>{const p=originals.get(id);return p&&t.orderId!=null&&p.orderId!=null&&String(t.orderId)===String(p.orderId);};
+ const stockIds=new Set(entries.filter(t=>t?.kind==='stockOut').map(t=>String(t.id)));
+ const stock=new Map(rows.filter(r=>stockIds.has(r.id)).map(r=>[r.id,r]));
+ for(const t of entries){
+  if(!t||t.kind!=='stockReturn')continue;
+  const original=stock.get(String(t.returnOf??''));
+  if(!original||!sameOrder(t,original.id)||t.done!==true||(t.financeCentre&&t.financeCentre!==original.centre))continue;
+  const amount=lineCents(t);
+  if(!Number.isSafeInteger(amount)||amount>0||-amount>original.amount)throw Error('Некорректная стоимость возврата');
+  original.amount+=amount;
+  resolved.add(String(t.id));
+ }
+ for(const t of entries){
+  if(!t||t.kind!=='orderDiscount')continue;
+  const original=work.get(String(t.workId??''));
+  if(!original||!sameOrder(t,original.id)||(t.financeCentre&&t.financeCentre!==original.centre))continue;
+  const amount=lineCents(t);
+  if(!Number.isSafeInteger(amount)||amount<0||amount>original.amount)throw Error('Некорректная скидка');
+  original.amount-=amount;
+  resolved.add(String(t.id));
+ }
+ const pending=unclassified.filter(t=>!resolved.has(String(t.id)));
+ const classified=breakdown(rows);
+ const detail={};
+ for(const key of ['slopes','sills','total']){
+  const costs={materials:0,labour:0,expenses:0,tax:0,transport:0,commission:0};
+  for(const row of rows)if(row.kind==='cost'&&(key==='total'||row.centre===key))costs[row.category]+=row.amount;
+  const c=classified[key];
+  detail[key]={...costs,marginPercent:c.revenue===0?null:c.profit/c.revenue*100};
+ }
+ return {classified,detail,unclassified:pending,complete:pending.length===0};
+}
+// Explicit payable metres only; never infer length from money or window counts.
+function perMetre(projection,metres){
+ if(!projection?.complete||!metres)return null;
+ const valid=n=>Number.isFinite(n)&&n>=0;
+ const result={};
+ for(const key of ['slopes','sills','total']){
+  const m=key==='total'?(valid(metres.slopes)&&valid(metres.sills)?metres.slopes+metres.sills:null):metres[key];
+  const c=projection.classified[key];
+  result[key]=Number.isFinite(m)&&m>0?{metres:m,revenue:c.revenue/m,cost:c.cost/m,profit:c.profit/m,costWithoutCommission:(c.cost-projection.detail[key].commission)/m}:null;
+ }
+ return result;
+}
+function quantity(value){
+ if(typeof value!=='number' && !(typeof value==='string' && value.trim()))return null;
+ const n=Number(value);
+ return Number.isFinite(n) && n>=0 ? n : null;
+}
+function workKey(orderId,workId){
+ return JSON.stringify([String(orderId??''),String(workId??'')]);
+}
+// An empty stage ID denotes an ordinary wage entry. Only posted stage wages
+// describe progress; material movements from the same stage carry its ID too.
+function isStageWage(row){
+ return row?.kind==='salaryPlan' && row.stageId!=null && row.stageId!=='';
+}
+function workProgress(entries){
+ const progress=new Map(), linkedWorks=new Map(), seen=new Map();
+ for(const work of entries){
+  if(work?.kind!=='accrual')continue;
+  const item={
+   planned:quantity(work.qty), staged:0, closed:work.done===true, valid:true
+  };
+  progress.set(work,item);
+  if(work.id!=null && work.id!=='')linkedWorks.set(workKey(work.orderId,work.id),item);
+ }
+ for(const row of entries){
+  if(!isStageWage(row) || row.done!==true || row.workId==null || row.workId==='')continue;
+  const item=linkedWorks.get(workKey(row.orderId,row.workId));
+  if(!item)continue;
+  const id=workKey(row.orderId,row.stageId);
+  const previous=seen.get(id);
+  const qty=quantity(row.qty);
+  if(previous)previous.valid=false;
+  seen.set(id,item);
+  if(previous || !validStageId(row.stageId) || qty===null || qty<=0 || !item.planned){
+   item.valid=false;
+   continue;
+  }
+  item.staged+=qty;
+  if(!Number.isFinite(item.staged))item.valid=false;
+ }
+ for(const item of progress.values()){
+  item.performed=item.closed ? item.planned :
+   item.valid && item.planned!==null ? Math.min(item.planned,item.staged) : null;
+  item.fraction=item.closed ? 1 : !item.valid ? null :
+   item.planned ? item.performed/item.planned : 0;
+ }
+ return progress;
+}
+function validStageId(id){
+ return (typeof id==='string' && id.trim()!=='') || Number.isFinite(id);
+}
+function ledgerMetres(entries,performedOnly=false){
+ const result={slopes:0,sills:0};
+ const progress=performedOnly ? workProgress(entries) : null;
+ for(const t of entries){
+  if(t?.kind!=='accrual')continue;
+  const key=t.financeCentre;
+  if(!['slopes','sills'].includes(key))return {slopes:null,sills:null};
+  if(result[key]===null)continue;
+  const volume=performedOnly ? progress.get(t).performed : quantity(t.qty);
+  if(!['п/м','п.м.','п.м'].includes(t.unit) || volume===null){result[key]=null;continue;}
+  result[key]+=volume;
+  if(!Number.isFinite(result[key]))result[key]=null;
+ }
+ return result;
+}
+// Use the canonical profit engine for each order and centre; do not allocate shared costs.
+function actualJournal(entries,profitFor,metric='current'){
+ if(!['current','earned'].includes(metric))return null;
+ const projection=previewJournal(entries,t=>0);
+ if(!projection.complete)return null;
+ const groups=new Map();
+ for(const t of entries){
+  if(t.orderId==null)return null;
+  const id=String(t.orderId);
+  if(!groups.has(id))groups.set(id,[]);
+  groups.get(id).push(t);
+ }
+ const result={slopes:0,sills:0,total:0};
+ for(const arr of groups.values()){
+  const work=new Map(arr.filter(t=>t.kind==='accrual').map(t=>[String(t.id),t]));
+  const stock=new Map(arr.filter(t=>t.kind==='stockOut').map(t=>[String(t.id),t]));
+  const parts={slopes:[],sills:[]};
+  for(const t of arr){
+   if(!['accrual','salaryPlan','stockOut','stockReturn','expense','tax','orderDiscount'].includes(t.kind))continue;
+   const issue=t.kind==='stockReturn'?stock.get(String(t.returnOf)):null;
+   const parent=work.get(String(issue?issue.workId:t.workId));
+   const inherited=issue?.financeCentre||parent?.financeCentre;
+   const centre=t.financeCentre||inherited;
+   if(!parts[centre]||(inherited&&inherited!==centre))return null;
+   // Legacy name-linked wages can become ambiguous when splitting a journal.
+   if(t.kind==='salaryPlan'&&!work.has(String(t.workId)))return null;
+   parts[centre].push(t);
+  }
+  const whole=profitFor(arr)[metric];
+  if(whole==null)return null;
+  let sum=0;
+  for(const key of ['slopes','sills']){
+   const n=profitFor(parts[key])[metric];
+   if(n==null||!Number.isSafeInteger(Math.round(n*100)))return null;
+   const cents=Math.round(n*100);result[key]+=cents;sum+=cents;
+  }
+  if(sum!==Math.round(whole*100))return null;
+  result.total+=sum;
+ }
+ return result;
+}
+function historicalPayments(rows=[], orderIds=[]){
+ if(!Array.isArray(rows)||!Array.isArray(orderIds))throw Error('Некорректные исторические оплаты');
+ const ids=new Set(), allowed=new Set(orderIds.map(String));let totalCents=0,linkedCents=0,unlinkedCents=0,unlinked=[];
+ for(const row of rows){
+  if(!row||typeof row.id!=='string'||!row.id.trim()||ids.has(row.id)||typeof row.amount!=='number'||!Number.isFinite(row.amount)||row.amount<=0||Math.abs(row.amount*100-Math.round(row.amount*100))>1e-5)throw Error('Некорректная историческая оплата');
+  if(row.date!=null&&!/^\d{4}-\d{2}-\d{2}$/.test(row.date))throw Error('Некорректная дата исторической оплаты');
+  if(row.paid!==true&&row.done!==true)throw Error('Историческая оплата не подтверждена');
+  ids.add(row.id);const cents=Math.round(row.amount*100);totalCents+=cents;
+  if(!Number.isSafeInteger(totalCents))throw Error('Переполнение суммы');
+  const orderId=row.orderId==null?'':String(row.orderId);
+  if(orderId&&allowed.size&&allowed.has(orderId))linkedCents+=cents;
+  else{unlinkedCents+=cents;unlinked.push(row.id);}
+ }
+ return {count:ids.size,totalCents,linkedCents,unlinkedCents,unlinked,requiresReconciliation:unlinked.length>0};
+}
+function historicalPaidWorks(rows=[]){
+ if(!Array.isArray(rows))throw Error('Некорректные исторические работы');
+ const ids=new Set();let cents=0;
+ for(const row of rows){
+  if(!row||typeof row.id!=='string'||!row.id.trim()||ids.has(row.id)||typeof row.amount!=='number'||!Number.isFinite(row.amount)||row.amount<=0||Math.abs(row.amount*100-Math.round(row.amount*100))>1e-5)throw Error('Некорректная историческая оплата');
+  ids.add(row.id);cents+=Math.round(row.amount*100);
+  if(!Number.isSafeInteger(cents))throw Error('Переполнение суммы');
+ }
+ return {count:ids.size,cents,requiresReconciliation:ids.size>0};
+}
+root.OtOrderFinanceBreakdown={historicalPaidWorks,historicalPayments,breakdown,previewJournal,perMetre,workKey,isStageWage,workProgress,ledgerMetres,actualJournal};
+})(globalThis);

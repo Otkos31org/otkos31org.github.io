@@ -1,0 +1,439 @@
+(function(root){
+'use strict';
+const defaults={
+ formats:[{length:3000,width:1500,cost:1548,sale:1720,discount:0},{length:3000,width:2000,cost:2200,sale:3550,discount:0}],
+ norms:{length:0,depth:0,foam:5,glue:5,tape:7,profile:3000,allowance:50},
+ prices:{foam:500,glue:441,tape:166.5,bags:15.3,profile:102,labor:300,delivery:0},
+ extras:0,fee:0,vat:0,days:0,
+};
+const consumables=[
+ ['foam','Пена SOUDAL','шт.',540],['glue','Cosmofen Plus','шт.',550],
+ ['tape','Малярная лента','шт.',185],['bags','Мешки','шт.',17],['profile','F-профиль','шт.',140],
+];
+const number=(n,label,positive=false,limit=1e9)=>{
+ if(typeof n!=='number'||!Number.isFinite(n)||(positive?n<=0:n<0)||n>limit)throw Error('Проверьте поле: '+label);
+ return n;
+};
+const sumCents=rows=>{
+ const n=rows.reduce((sum,row)=>sum+row.amount,0);
+ if(!Number.isSafeInteger(n))throw Error('Сумма превышает точность расчёта');
+ return n;
+};
+const round=x=>Math.round(x*1e6)/1e6;
+function terms(saved){
+ const source=saved||{};
+ return {...structuredClone(defaults),...source,
+  norms:{...defaults.norms,...source.norms},prices:{...defaults.prices,...source.prices},
+  formats:structuredClone(source.formats||defaults.formats)};
+}
+function specification(rows,parts,norms){
+ if(!parts.length)throw Error('Сначала добавьте оконные замеры');
+ const items=[];
+ let meters=0,area=0;
+ for(const [i,p] of parts.entries()){
+  if(!Number.isSafeInteger(p.count)||p.count<1||items.length+p.count>10000)throw Error('Проверьте количество деталей');
+  const w=number(p.length,'длина детали',true),h=number(p.depth,'глубина детали',true);const local=p.planningNorms||norms;for(const k of ['length','depth','allowance'])number(local[k],k);
+  meters+=w*p.count/1000;area+=w*h*p.count/1e6;
+  for(let n=0;n<p.count;n++) items.push({
+   id:(i+1)+'-'+(n+1),label:p.windowId+' · '+p.side+(p.segment?' · '+p.segment:''),
+   finish:p.finish,rotate:!['arch','halfarch'].includes(p.geometry)&&p.fixed!==true,
+   w:round(w+local.length),h:round(h+local.depth),profileLength:round(w+local.allowance),orderId:p.orderId,
+  });
+ }
+ return {items,meters:round(meters),area:round(area),count:rows.reduce((n,r)=>n+Number(r.count),0)};
+}
+function profileBars(parts,norms){
+ const bars=[];
+ for(const a of [...parts].sort((a,b)=>b.profileLength-a.profileLength)){
+  if(a.profileLength>norms.profile)throw Error('Деталь '+a.label+' длиннее F-профиля. Уточните норматив или сегменты.');
+  let bar=bars.find(x=>x.remaining>=a.profileLength);
+  if(!bar){bar={remaining:norms.profile,parts:[]};bars.push(bar);}
+  bar.parts.push({id:a.id,length:a.profileLength});bar.remaining=round(bar.remaining-a.profileLength);
+ }
+ return bars;
+}
+function compare(input,saved,shared=root.OtOrderShared){
+ const config=terms(saved),{norms,prices}=config;
+ for(const [key,value] of Object.entries(norms))number(value,key,['foam','glue','tape','profile'].includes(key));
+ for(const [key,value] of Object.entries(prices))number(value,key);
+ number(config.extras,'дополнительные затраты');number(config.fee,'комиссия',false,100);
+ number(config.vat,'включённый НДС',false,100);number(config.days,'рабочие дни',false,10000);
+ if(!Array.isArray(config.formats)||!config.formats.length||config.formats.length>8)throw Error('Укажите от 1 до 8 форматов листа');
+ const spec=specification(input.rows,input.parts,norms);
+ number(spec.count,'число окон',true,10000);
+ const bars=profileBars(spec.items,norms);
+ const demand=k=>Math.ceil(input.rows.reduce((n,r)=>n+Number(r.count)/number(r.planningNorms?.[k]??norms[k],k,true),0)-1e-10);
+ const counts={foam:demand('foam'),glue:demand('glue'),tape:demand('tape'),bags:spec.count,profile:bars.length};
+ const row=(name,unit,qty,price,category,sale=0)=>({name,unit,qty,price,category,sale,amount:shared.lineCents(qty,price)});
+ const common=consumables.map(([k,name,unit,sale])=>row(name,unit,counts[k],prices[k],'Материалы',sale));
+ const laborGroups=new Map();for(const p of input.parts){const rate=number(p.planningLabor??prices.labor,'ставка монтажа');const key=JSON.stringify([p.orderId??null,rate]);const g=laborGroups.get(key)||{orderId:p.orderId,rate,meters:0};g.meters+=p.length*p.count/1000;laborGroups.set(key,g);}for(const g of laborGroups.values())common.push({...row('Монтаж','п/м',round(g.meters),g.rate,'Зарплата'),orderId:g.orderId});
+ if(prices.delivery)common.push(row('Доставка','услуга',1,prices.delivery,'Прочие расходы'));
+ if(config.extras)common.push(row('Дополнительные расходы','услуга',1,config.extras,'Прочие расходы'));
+ const variants=config.formats.map((f,index)=>{
+  number(f.length,'длина листа',true,100000);number(f.width,'ширина листа',true,100000);
+  number(f.cost,'закупочная цена');number(f.sale,'отпускная цена');number(f.discount,'скидка поставщика',false,100);
+  const title=f.width+'×'+f.length;
+  const format={...f,material:'Сэндвич '+title};
+  const price=f.cost*(100-f.discount)/100;
+  let result;
+  try{result=shared.compareCuts(spec.items,f.length,f.width);}catch(e){return {index,format,title,error:e.message};}
+  const last=result.sheets.at(-1), largest=last.free.reduce((a,b)=>b.w*b.h>a.w*a.h?b:a,{w:0,h:0});
+  const panel=row(format.material,'лист',result.sheets.length,price,'Материалы',f.sale);
+  const costs=[panel,...common];
+  const source=new Map(spec.items.map(p=>[p.id,p]));
+  const sheets=result.sheets.map(sheet=>({...sheet,width:f.length,height:f.width,parts:sheet.parts.map(p=>{const original=source.get(p.id);if(!original)throw Error('Не найдена исходная деталь');return {...p,orderId:original.orderId,label:original.label,finish:original.finish};})}));
+  return {index,format,title,sheets,modes:result.modes,largest,panel:panel.amount,costs,total:sumCents(costs)};
+ });
+ return {...spec,config,variants,bars};
+}
+function quote(rows,{project,version,mode,vat},shared=root.OtOrderShared){
+ number(vat,'НДС в КП',false,100);
+ if(!['simple','extended'].includes(mode)||!Array.isArray(rows)||!rows.length||rows.length>300)throw Error('Добавьте позиции КП');
+ const copy=rows.map(([name,unit,qty,price])=>{
+  if(typeof name!=='string'||!name.trim()||typeof unit!=='string'||!unit.trim())throw Error('Заполните название и единицу КП');
+  number(qty,'количество КП',true);number(price,'цена КП');
+  return [name.trim(),unit.trim(),qty,price];
+ });
+ const total=sumCents(copy.map(a=>({amount:shared.lineCents(a[2],a[3])})))/100;
+ return {rows:copy,project,version,mode,vat,total};
+}
+function finance(revenue,cost,config,shared=root.OtOrderShared){
+ const net=shared.lineCents(1,revenue),fee=Math.round(net*config.fee/100),vat=Math.round(net*config.vat/(100+config.vat));
+ const profit=(net-cost-fee-vat)/100;
+ return {revenue,cost:cost/100,fee:fee/100,vat:vat/100,profit,margin:net?profit/net*10000:null,perDay:config.days?profit/config.days:null};
+}
+
+function orderQuote(order,shared=root.OtOrderShared){
+ const draft=order.quoteDraftsV1;
+ const saved=order.quoteVersionsV1?.at(-1);
+ const offer=saved||(draft?.[draft.mode]?.length?{...quote(draft[draft.mode],{
+  project:order.name,version:'черновик',mode:draft.mode,vat:draft.vat,
+ },shared),fee:draft.fee}:null);
+ if(!offer)return null;
+ const fee=offer.fee??order.importedTermsV1?.fee??order.calculationV1?.terms?.fee;
+ return {...offer,fee};
+}
+
+function importedOrderFinance(order,shared=root.OtOrderShared){
+ const offer=orderQuote(order,shared);
+ if(!offer||!Array.isArray(order.importedCostsV1))return null;
+ const config=terms({...order.importedTermsV1,fee:offer.fee,vat:offer.vat});
+ number(config.fee,'комиссия',false,100);
+ number(config.vat,'НДС',false,100);
+ const cost=sumCents(order.importedCostsV1.map(a=>({amount:shared.lineCents(a[2],a[3])})));
+ return finance(offer.total,cost,config,shared);
+}
+
+const productionCentres=['slopes','sills'];
+const productionCosts=['materials','labour','transport','extras'];
+const productionKeys=[...productionCosts,'revenue','fee','vat'];
+
+function productionCostSource({order,plan},shared=root.OtOrderShared){
+ if(plan){
+  const rows=plan.costs.map((row,i)=>{
+   const {name,unit,qty,price,amount,orderId}=row;
+   const category=row.category==='Материалы'?'materials':row.category==='Зарплата'?'labour':
+    row.category==='Прочие расходы'?(name==='Доставка'?'transport':'extras'):undefined;
+   if(shared.lineCents(qty,price)!==amount)throw Error('Смета не совпадает с позициями затрат: '+name);
+   return {id:i,name,unit,qty,price,amount,category,orderId,centre:category==='transport'||category==='extras'?'common':undefined};
+  });
+  for(const row of plan.individual||[])rows.push({...row,id:rows.length,category:'extras'});
+  return {rows,total:plan.total};
+ }
+ if(!Array.isArray(order?.importedCostsV1))throw Error('Сохраните смету или импортируйте себестоимость');
+ const rows=order.importedCostsV1.map(([name,unit,qty,price],id)=>{
+  number(qty,'закупочное количество');number(price,'закупочная цена');
+  return {id,name,unit,qty,price,amount:shared.lineCents(qty,price),orderId:order.id};
+ });
+ return {rows,total:sumCents(rows)};
+}
+
+// Each offer and cost line enters the plan once. Amounts and allocations are in kopecks.
+function productionFinance({offers,costs,expectedRevenue,expectedCost,metres={},allocation='none',weights={}},shared=root.OtOrderShared){
+ const buckets=Object.fromEntries([...productionCentres,'unassigned'].map(
+  centre=>[centre,Object.fromEntries(productionKeys.map(key=>[key,0]))],
+ ));
+ const add=(centre,key,amount)=>{buckets[centre][key]=sumCents([{amount:buckets[centre][key]},{amount}]);};
+ const commercialRows={slopes:[],sills:[],unassigned:[]};
+ const centreFor=centre=>{
+  if(centre==null||centre==='')return 'unassigned';
+  if(!productionCentres.includes(centre))throw Error('Неизвестный вид работ');
+  return centre;
+ };
+ const ids=new Set();
+ const unique=(id)=>{
+  if((typeof id!=='string'&&typeof id!=='number')||!String(id).trim()||ids.has(String(id)))throw Error('Повтор или отсутствие идентификатора позиции');
+  ids.add(String(id));
+ };
+ if(!offers.length)throw Error('Добавьте коммерческое предложение');
+ for(const {id,offer,centres} of offers){
+  unique(id);
+  const q=quote(offer.rows,offer,shared);
+  if(q.total!==offer.total)throw Error('Итог КП отличается от суммы его позиций');
+  number(offer.fee,'комиссия',false,100);
+  if(centres.length!==q.rows.length)throw Error('Укажите виды работ для строк КП');
+  const revenue=Object.fromEntries(Object.keys(buckets).map(key=>[key,0]));
+  for(const [i,row] of q.rows.entries()){
+   const centre=centreFor(centres[i]),amount=shared.lineCents(row[2],row[3]);
+   revenue[centre]+=amount;
+   add(centre,'revenue',amount);
+   commercialRows[centre].push(row);
+  }
+  const f=finance(q.total,0,{fee:offer.fee,vat:q.vat},shared);
+  const bases=Object.entries(revenue).map(([id,revenue])=>({id,revenue}));
+  for(const key of ['fee','vat']){
+   for(const share of allocateOverhead(shared.lineCents(1,f[key]),bases,'revenue'))add(share.id,key,share.amount);
+  }
+ }
+
+ const common=[];
+ let unclassified=0;
+ ids.clear();
+ for(const {id,name,amount,category,centre} of costs){
+  unique(id);
+  if(!Number.isSafeInteger(amount)||amount<0)throw Error('Некорректная сумма затрат: '+name);
+  if(!category){unclassified=sumCents([{amount:unclassified},{amount}]);continue;}
+  if(!productionCosts.includes(category))throw Error('Неизвестный вид затрат: '+name);
+  if(centre==='common'){common.push({name,amount,key:category,category:'Прочие расходы'});continue;}
+  add(centreFor(centre),category,amount);
+ }
+ for(const id of productionCentres)if(metres[id]!=null)number(metres[id],'погонные метры');
+ if(!['none','meters','revenue','equal','manual'].includes(allocation))throw Error('Неизвестный метод распределения');
+ if(allocation==='none'){
+  for(const {key,amount} of common)add('unassigned',key,amount);
+ }else if(common.some(c=>c.amount)){
+  const bases=productionCentres.map(id=>({id,meters:metres[id],revenue:buckets[id].revenue,weight:weights[id]}));
+  // Keep the existing largest-remainder policy for every common line separately.
+  for(const row of common){
+   for(const share of allocateOverheads([row],bases,allocation))add(share.id,row.key,share.total);
+  }
+ }
+ const combined=Object.fromEntries(productionKeys.map(key=>[key,sumCents(
+  Object.values(buckets).map(row=>({amount:row[key]})),
+ )]));
+ const metrics=({materials,labour,transport,extras,revenue,fee,vat},other=0)=>{
+  const cost=sumCents([materials,labour,transport,extras,other].map(amount=>({amount})));
+  const fullCost=sumCents([{amount:cost},{amount:fee}]);
+  const profitBeforeTax=revenue-fullCost,profit=profitBeforeTax-vat;
+  return {materials,labour,transport,extras,unclassifiedCost:other,revenue,fee,vat,cost,fullCost,
+   profitBeforeTax,profit,margin:revenue?profit/revenue*100:null};
+ };
+ const total=metrics(combined,unclassified);
+ if(total.revenue!==expectedRevenue||total.cost!==expectedCost)throw Error('Итоги не совпадают с КП или сметой');
+ const unassigned=metrics(buckets.unassigned,unclassified);
+ const splitComplete=unassigned.revenue===0&&unassigned.cost===0;
+ const result={total,unassigned,splitComplete,commercialRows};
+ for(const key of productionCentres)result[key]=metrics(buckets[key]);
+ const projection={complete:true,classified:{},detail:{}};
+ for(const key of [...productionCentres,'total']){
+  const row=result[key];
+  projection.classified[key]={revenue:row.revenue,cost:row.fullCost,profit:row.profit};
+  projection.detail[key]={commission:row.fee};
+ }
+ const perMetre=root.OtOrderFinanceBreakdown.perMetre(projection,metres);
+ result.perMetre=splitComplete?perMetre:{total:perMetre.total,slopes:null,sills:null};
+ return result;
+}
+// Reject unsupported geometry or accounting fields rather than silently losing real-order data.
+function validateSills(rawSills){
+ if(!Array.isArray(rawSills)||rawSills.length>300)throw Error('Проверьте подоконники');
+ const positive=(v,label)=>{if((typeof v!=='number'&&typeof v!=='string')||!String(v).trim())throw Error('Проверьте '+label);return number(Number(v),label,true);};
+ return rawSills.map(a=>{
+  if(!Array.isArray(a)||a.length!==5||typeof a[0]!=='string'||!a[0].trim()||typeof a[1]!=='string'||!a[1].trim()||a[0].length>200||a[1].length>200)throw Error('Некорректный подоконник');
+  const length=positive(a[2],'длина подоконника'),depth=positive(a[3],'глубина подоконника'),count=positive(a[4],'количество подоконников');
+  if(!Number.isInteger(count)||count>1000)throw Error('Некорректное количество подоконников');
+  return {label:a[0].trim(),material:a[1].trim(),length,depth,count};
+ });
+}
+function validateNormalizedSills(rows){
+ if(!Array.isArray(rows)||rows.length>300)throw Error('Проверьте подоконники');
+ const keys=['label','material','length','depth','count'];
+ return validateSills(rows.map(row=>{
+  if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).length!==keys.length||keys.some(k=>!Object.hasOwn(row,k))||keys.slice(2).some(k=>typeof row[k]!=='number'))throw Error('Некорректный нормализованный подоконник');
+  return keys.map(k=>row[k]);
+ }));
+}
+function validatePaidWorks(raw = []) {
+  if (!Array.isArray(raw) || raw.length > 300) throw Error('Проверьте оплаченные работы');
+  const seen = new Set();
+  return raw.map(w => {
+    const keys = ['id','name','quantity','unit','amount'];
+    if (!w || typeof w !== 'object' || Array.isArray(w) || Object.keys(w).length !== keys.length || keys.some(k => !Object.hasOwn(w,k))) throw Error('Некорректная оплаченная работа');
+    const str = k => { if(typeof w[k] !== 'string' || !w[k].trim() || w[k].length > 200) throw Error('Проверьте '+k); return w[k].trim(); };
+    const id = str('id'), name = str('name'), unit = str('unit');
+    if(seen.has(id)) throw Error('Повтор оплаченной работы');
+    const {quantity,amount} = w;
+    if(typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity <= 0 || quantity > 1e9) throw Error('Некорректный объём');
+    if(typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 1e9 || Math.abs(amount*100-Math.round(amount*100)) > 1e-5) throw Error('Некорректная сумма');
+    seen.add(id);
+    return {id,name,quantity,unit,amount};
+  });
+}
+function previewChatOrders(raw){
+ const source=typeof raw==='string'?JSON.parse(raw):raw;
+ const allowed=(obj,keys,label)=>{
+  if(!obj||typeof obj!=='object'||Array.isArray(obj))throw Error('Некорректный '+label);
+  const extra=Object.keys(obj).filter(k=>!keys.includes(k));
+  if(extra.length)throw Error('Неподдерживаемые поля '+label+': '+extra.join(', ')+'. Импорт остановлен без изменений.');
+ };
+ allowed(source,['version','data','cat'],'пакета');
+ if(Array.isArray(source.data))for(const o of source.data){
+  allowed(o,['name','w','cost','simple','extended','mode','fee','vat','paid','format','windowLabels','windowSegments','sills','paidWorks'],'заказа');
+  if(Number(o.paid)!==0)throw Error('Оплаченный заказ требует отдельной сверки платежей');
+ }
+ raw=source;
+ const data=typeof raw==='string'?JSON.parse(raw):raw;
+ if(!data||data.version!==1||!Array.isArray(data.data)||!data.data.length||data.data.length>300)throw Error('Ожидается база заказов версии 1');
+ const numeric=(v,label,positive=false)=>{if((typeof v!=='number'&&typeof v!=='string')||String(v).trim()==='')throw Error('Проверьте '+label);return number(Number(v),label,positive);};
+ const rows=(list,label,allowBlank=false)=>{
+  if(!Array.isArray(list)||list.length>300)throw Error('Проверьте '+label);
+  return list.map(a=>{
+   if(!Array.isArray(a)||a.length!==4||typeof a[0]!=='string'||!a[0].trim()||typeof a[1]!=='string'||!a[1].trim())throw Error('Некорректная строка '+label);
+   return [a[0],a[1],numeric(a[2],label,true),allowBlank&&a[3]===''?null:numeric(a[3],label)];
+  });
+ };
+ const orders=data.data.map(o=>{
+  if(typeof o.name!=='string'||!o.name.trim()||!['Простое','Расширенное'].includes(o.mode))throw Error('Проверьте заказ');
+  if(!Array.isArray(o.w)||!o.w.length||o.w.length>300)throw Error('Нет замеров');
+  const windows=o.w.map(a=>{if(!Array.isArray(a)||![4,6].includes(a.length))throw Error('Некорректный замер: ожидается 4 или 6 значений');const v=a.map(n=>numeric(n,'замер',true));if(v[0]>3000||v[1]>3000||!Number.isInteger(v[3])||v[3]>1000)throw Error('Недопустимый размер или количество');return v;});
+  const mode=o.mode==='Простое'?'simple':'extended',simple=rows(o.simple,'простое КП',true),extended=rows(o.extended,'расширенное КП',true),cost=rows(o.cost,'себестоимость');
+  if(!(mode==='simple'?simple:extended).length||(mode==='simple'?simple:extended).some(a=>a[3]===null))throw Error('Заполните активное КП');
+  const fee=numeric(o.fee,'комиссия'),vat=numeric(o.vat,'НДС'),paid=numeric(o.paid,'оплата'),format=numeric(o.format,'формат',true);
+  if(fee>100||vat>100)throw Error('Недопустимая ставка');
+  const windowLabels=o.windowLabels===undefined?windows.map((_,i)=>'Тип '+(i+1)):o.windowLabels;
+  if(!Array.isArray(windowLabels)||windowLabels.length!==windows.length||windowLabels.some(x=>typeof x!=='string'||!x.trim()||x.length>200))throw Error('Проверьте названия типов и помещений');
+  const windowSegments=o.windowSegments===undefined?windows.map(()=>null):o.windowSegments;
+  if(!Array.isArray(windowSegments)||windowSegments.length!==windows.length)throw Error('Проверьте составные откосы');
+  const segments=windowSegments.map((group,i)=>{
+   if(group===null)return null;
+   if(!Array.isArray(group)||group.length!==3)throw Error('Укажите три стороны составного откоса');
+   const [h,w,left,,right=left,top=left]=windows[i];
+   return group.map((pieces,j)=>{
+    if(pieces===null)return null;
+    if(!Array.isArray(pieces)||!pieces.length||pieces.length>100)throw Error('Некорректные составляющие');
+    const result=pieces.map(p=>{
+     if(!Array.isArray(p)||p.length!==2)throw Error('Укажите длину и глубину составляющей');
+     const length=numeric(p[0],'длина составляющей',true),depth=numeric(p[1],'глубина составляющей',true);
+     if(length>3000||depth>3000)throw Error('Недопустимый размер составляющей');
+     return {length,depth};
+    });
+    if(Math.abs(result.reduce((n,p)=>n+p.length,0)-[h,h,w][j])>1e-6)throw Error('Сумма составляющих не равна длине стороны');
+    return result;
+   });
+  });
+  const sills=validateSills(o.sills===undefined?[]:o.sills);
+  const paidWorks=validatePaidWorks(o.paidWorks);
+  return {name:o.name.trim(),windows,sills,paidWorks,windowSegments:segments,windowLabels:windowLabels.map(x=>x.trim()),cost,simple,extended,mode,fee,vat,paid,format};
+ });
+ if(new Set(orders.map(o=>o.name)).size!==orders.length)throw Error('Повторяющиеся названия заказов');
+ const catalog=(data.cat||[]).map(a=>{if(!Array.isArray(a)||a.length!==4||typeof a[0]!=='string'||typeof a[1]!=='string'||!a[0].trim()||!a[1].trim())throw Error('Некорректный справочник');return [a[0],a[1],numeric(a[2],'закупка'),numeric(a[3],'продажа')];});
+ return {orders,catalog};
+}
+function consolidateProjects(orders,ids,parentId){
+ if(!Array.isArray(orders)||!Array.isArray(ids)||!ids.length)throw Error('Выберите заказы');
+ const key=v=>String(v),byId=new Map(orders.map(o=>[key(o.id),o])),target=key(parentId),selected=new Set(ids.map(key));
+ if(byId.size!==orders.length||!byId.has(target)||selected.has(target)||byId.get(target).archived)throw Error('Недопустимый родительский проект');
+ for(const id of selected){if(!byId.has(id)||byId.get(id).archived)throw Error('Заказ отсутствует или архивирован');}
+ const next=orders.map(o=>selected.has(key(o.id))?{...o,parent:byId.get(target).id}:o);
+ const graph=new Map(next.map(o=>[key(o.id),o]));
+ for(const o of next){const seen=new Set();let cur=o;while(cur){const id=key(cur.id);if(seen.has(id))throw Error('Циклическая структура проектов');seen.add(id);if(cur.parent==null||cur.parent==='')break;cur=graph.get(key(cur.parent));}}
+ const cutCandidates=next.filter(o=>selected.has(key(o.id))&&['Просчёт','Новый замер','Согласование','Замеры'].includes(o.status)).map(o=>o.id);
+ return {orders:next,cutCandidates};
+}
+function allocateCommonCosts(costs,projects){
+ if(!Array.isArray(projects)||!projects.length||new Set(projects.map(p=>String(p.id))).size!==projects.length)throw Error('Некорректный состав проектов');
+ for(const p of projects){number(p.windows,'окна');number(p.meters,'погонные метры');}
+ const result=projects.map(p=>({id:p.id,rows:[],total:0}));
+ for(const c of costs){
+ if(c.category!=='Зарплата'&&c.category!=='Материалы')continue;
+ if(c.unit==='лист')continue;
+ if(!Number.isSafeInteger(c.amount)||c.amount<0)throw Error('Некорректная сумма');
+ if(c.category==='Зарплата'&&c.orderId!=null){const x=result.find(p=>String(p.id)===String(c.orderId));if(!x)throw Error('Неизвестный заказ зарплаты');x.rows.push({name:c.name,amount:c.amount});x.total+=c.amount;continue;}
+ const normKey={'Пена SOUDAL':'foam','Cosmofen Plus':'glue','Малярная лента':'tape'}[c.name];
+ const key=c.category==='Зарплата'||c.name==='F-профиль'?'meters':'windows';
+ const weight=p=>normKey&&p.demand?.[normKey]!=null?number(p.demand[normKey],'потребность'):p[key];
+ const total=projects.reduce((n,p)=>n+weight(p),0);if(!total){if(c.amount)throw Error('Нет базы распределения');continue;}
+ const shares=projects.map((p,i)=>({i,raw:c.amount*weight(p)/total}));let rest=c.amount-shares.reduce((n,x)=>n+Math.floor(x.raw),0);
+ shares.sort((a,b)=>(b.raw%1)-(a.raw%1)||a.i-b.i);
+ for(const x of shares){const amount=Math.floor(x.raw)+(rest-->0?1:0);result[x.i].rows.push({name:c.name,amount,...(c.category==='Материалы'?{demandWeight:weight(projects[x.i])}:{})});result[x.i].total+=amount;}
+ }
+ return result;
+}
+function allocateOverhead(amount,projects,mode='meters',manual={}){
+ if(!Number.isSafeInteger(amount)||amount<0||!Array.isArray(projects)||!projects.length||new Set(projects.map(p=>String(p.id))).size!==projects.length)throw Error('Некорректные расходы или проекты');
+ if(!['meters','revenue','cost','equal','manual'].includes(mode))throw Error('Неизвестный метод распределения');
+ const rows=projects.map(p=>({id:p.id,weight:mode==='equal'?1:mode==='manual'?manual[String(p.id)]:p[mode]}));
+ for(const r of rows)number(r.weight,'база распределения',false,1e12);
+ if(mode==='manual'){if(rows.some(r=>!Number.isSafeInteger(r.weight))||rows.reduce((n,r)=>n+r.weight,0)!==amount)throw Error('Ручные суммы должны совпадать с общими расходами');return rows.map(r=>({id:r.id,amount:r.weight}));}
+ const total=rows.reduce((n,r)=>n+r.weight,0);if(!total&&amount)throw Error('Нет базы распределения');
+ const shares=rows.map((r,i)=>({id:r.id,i,raw:total?amount*(r.weight/total):0}));
+ let rest=amount-shares.reduce((n,r)=>n+Math.floor(r.raw),0);
+ shares.sort((a,b)=>(b.raw%1)-(a.raw%1)||a.i-b.i);
+ return shares.map(r=>({id:r.id,amount:Math.floor(r.raw)+(rest-->0?1:0)}));
+}
+function allocateOverheads(costs,projects,mode='meters',individual=[]){
+ if(!Array.isArray(projects)||!projects.length||new Set(projects.map(p=>String(p.id))).size!==projects.length)throw Error('Некорректный состав проектов');
+ if(!['meters','windows','equal','revenue','cost','manual'].includes(mode))throw Error('Неизвестный метод распределения');
+ const result=projects.map(p=>({id:p.id,rows:[],total:0}));
+ const weights=projects.map(p=>number(mode==='equal'?1:mode==='manual'?p.weight:p[mode],'база распределения'));
+ const total=weights.reduce((a,b)=>a+b,0);
+ const add=(i,name,amount)=>{if(!Number.isSafeInteger(amount)||amount<0||!Number.isSafeInteger(result[i].total+amount))throw Error('Некорректная сумма расходов');result[i].rows.push({name,amount});result[i].total+=amount;};
+ for(const c of costs.filter(c=>c.category==='Прочие расходы')){
+ if(!Number.isSafeInteger(c.amount)||c.amount<0)throw Error('Некорректная сумма расходов');
+ if(!c.amount)continue;
+ if(!total||!Number.isFinite(total))throw Error('Нет базы распределения расходов');
+ const shares=weights.map((w,i)=>({i,raw:c.amount*(w/total)}));let rest=c.amount-shares.reduce((n,x)=>n+Math.floor(x.raw),0);
+ if(rest<0||rest>shares.length)throw Error('Ошибка точности распределения');
+ shares.sort((a,b)=>(b.raw%1)-(a.raw%1)||a.i-b.i);
+ for(const x of shares)add(x.i,c.name,Math.floor(x.raw)+(rest-->0?1:0));
+ }
+ for(const c of individual){const i=projects.findIndex(p=>String(p.id)===String(c.orderId));if(i<0)throw Error('Расход относится к другому проекту');add(i,c.name,c.amount);}
+ return result;
+}
+function jointQuote(projects,{project,version,grouped=false},shared=root.OtOrderShared){
+ if(!Array.isArray(projects)||!projects.length||new Set(projects.map(p=>String(p.id))).size!==projects.length)throw Error('Некорректный состав КП');
+ const sources=[],rows=[],groups=new Map();let vat=null,expected=0;
+ for(const p of projects){if(!p.quoteVersionsV1?.length)throw Error('Нет сохранённого КП: '+p.name);const offer=orderQuote(p,shared);const q=quote(offer.rows,{project:p.name,version:offer.version,mode:offer.mode,vat:offer.vat},shared);if(vat!==null&&vat!==q.vat)throw Error('Разные ставки НДС: '+p.name);vat=q.vat;const cents=shared.lineCents(1,q.total);if(cents!==shared.lineCents(1,offer.total))throw Error('Итог КП изменился: '+p.name);expected+=cents;sources.push({id:p.id,name:p.name,version:offer.version,quote:structuredClone(offer)});for(const row of q.rows){if(!grouped){rows.push([p.name+' / '+row[0],...row.slice(1)]);continue;}const key=JSON.stringify([row[0],row[1],row[3]]);const g=groups.get(key)||{row:[...row],cents:0,qty:0};g.qty+=row[2];g.cents+=shared.lineCents(row[2],row[3]);groups.set(key,g);}}
+ if(grouped)for(const g of groups.values()){g.row[2]=round(g.qty);if(shared.lineCents(g.row[2],g.row[3])!==g.cents)throw Error('Объединение меняет округление. Используйте разбивку по заказам.');rows.push(g.row);}
+ const result=quote(rows,{project,version,mode:'extended',vat},shared);if(shared.lineCents(1,result.total)!==expected)throw Error('Итог объединённого КП не совпадает');return {...result,sources,grouped};
+}
+function commercialScenario(rows,{cost,meters,fee,vat,newFee=fee,discount=0,scope='none',categories=[],selected=[],overrides={}},shared=root.OtOrderShared){
+ number(fee,'комиссия',false,100);number(newFee,'новая комиссия',false,100);number(vat,'НДС',false,100);number(discount,'снижение цены',false,100);number(meters,'метраж');
+ if(!Number.isSafeInteger(cost)||cost<0||!['none','all','work','material','selected'].includes(scope)||!Array.isArray(rows)||categories.length!==rows.length)throw Error('Проверьте параметры сравнения');
+ if(categories.some(c=>!['work','material','transport','extra','other'].includes(c)))throw Error('Укажите категории КП');
+ const total=a=>sumCents(a.map(r=>({amount:shared.lineCents(r[2],r[3])})))/100;
+ quote(rows,{mode:'extended',vat},shared);
+ const next=rows.map((r,i)=>{const c=categories[i],apply=scope==='all'||scope===c||scope==='selected'&&selected.includes(i);const price=Object.hasOwn(overrides,i)?number(overrides[i],'новая цена'):r[3]*(apply?1-discount/100:1);return [...r.slice(0,3),Math.round(price*1e6)/1e6];});
+ quote(next,{mode:'extended',vat},shared);
+ const metrics=(a,f)=>{const x=finance(total(a),cost,{fee:f,vat,days:0},shared);return {...x,fullCost:x.cost+x.fee,perMeter:meters?x.revenue/meters:null};};
+ return {rows:next,before:metrics(rows,fee),after:metrics(next,newFee)};
+}
+// Pure preview: each domain is independent; all amounts are integer kopecks.
+function adjustmentPreview(lines,rules){
+ const domains=['commercial','purchase','wage'];
+ if(!Array.isArray(lines)||!Array.isArray(rules)||new Set(lines.map(x=>x.id)).size!==lines.length||new Set(rules.map(x=>x.id)).size!==rules.length)throw Error('Повтор идентификатора');
+ const rows=lines.map(x=>{if(typeof x.id!=='string'||!x.id||!domains.includes(x.domain)||!Number.isSafeInteger(x.amount)||x.amount<0)throw Error('Некорректная позиция');number(x.qty,'количество',true);return {...x,original:x.amount};});
+ const history=[];
+ for(const rule of rules){
+  if(typeof rule.id!=='string'||!rule.id||!domains.includes(rule.domain)||!['discount','increase'].includes(rule.kind)||!['percent','fixed','unit'].includes(rule.mode)||!['original','current'].includes(rule.base)||!String(rule.reason||'').trim())throw Error('Некорректная корректировка');
+  if(rule.domain==='purchase'&&rule.kind!=='discount'||rule.domain==='wage'&&rule.kind!=='increase')throw Error('Недопустимый вид корректировки');
+  number(rule.value,'величина',false,rule.mode==='percent'&&rule.kind==='discount'?100:1e9);
+  const scope=rule.scope||{};const keys=['id','category','workType','roomId','projectId','workerId','brigadeId','invoiceId'];
+  if(Object.keys(scope).some(k=>!keys.includes(k)||!Array.isArray(scope[k])||!scope[k].length))throw Error('Некорректная область');
+  const targets=rows.filter(x=>x.domain===rule.domain&&Object.entries(scope).every(([k,v])=>v.includes(x[k])));
+  if(!targets.length)throw Error('Нет подходящих позиций');
+  if(rule.mode==='unit'&&new Set(targets.map(x=>x.unit)).size!==1)throw Error('Разные единицы работы');
+  const bases=targets.map(x=>rule.base==='original'?x.original:x.amount),base=bases.reduce((a,b)=>a+b,0);
+  let amounts;
+  if(rule.mode==='fixed'){
+   const cents=Math.round(rule.value*100);if(!base&&cents)throw Error('Нет базы распределения');
+   const shares=bases.map((b,i)=>({i,raw:base?cents*b/base:0}));let rest=cents-shares.reduce((n,x)=>n+Math.floor(x.raw),0);
+   shares.sort((a,b)=>b.raw%1-a.raw%1||a.i-b.i);amounts=[];for(const x of shares)amounts[x.i]=Math.floor(x.raw)+(rest-->0?1:0);
+  }else amounts=targets.map((x,i)=>Math.round(rule.mode==='percent'?bases[i]*rule.value/100:x.qty*rule.value*100));
+  const changes=targets.map((x,i)=>{const before=x.amount,delta=amounts[i]*(rule.kind==='discount'?-1:1),after=before+delta;if(!Number.isSafeInteger(after)||after<0)throw Error('Корректировка превышает сумму позиции');x.amount=after;return {id:x.id,base:bases[i],before,delta,after};});
+  history.push({rule:JSON.parse(JSON.stringify(rule)),changes});
+ }
+ return {rows,history,totals:Object.fromEntries(domains.map(d=>[d,{before:sumCents(rows.filter(x=>x.domain===d).map(x=>({amount:x.original}))),after:sumCents(rows.filter(x=>x.domain===d))}]))};
+}
+root.OtOrderPlanning={validatePaidWorks,validateSills,validateNormalizedSills,adjustmentPreview,commercialScenario,jointQuote,allocateOverheads,allocateOverhead,allocateCommonCosts,consolidateProjects,terms,compare,quote,finance,previewChatOrders,importedOrderFinance,orderQuote,productionFinance,productionCostSource};
+})(globalThis);
