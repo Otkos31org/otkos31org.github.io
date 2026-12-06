@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.33.1-066585c37136d5db';
+const CACHE='otkos31-test-v127-preview31.34.0-1a7d57c31ae97d94';
 const ASSETS=[
  [
   "./",
-  "sha256-EjAQT5TdwYqxveApCrk9XPyp7l5jNO7T2p32Vo7JlhA="
+  "sha256-gQBngBY+ux43y9Ry1uUmn0iBCp0vKazXvGRky0LYs/M="
  ],
  [
   "icon-512.png",
@@ -34,7 +34,7 @@ const ASSETS=[
  ],
  [
   "measure-model.js",
-  "sha256-gjTGZ4jxSXJVKQgxlA0VBf3jNsDEG+aqdc5LhIp/hqU="
+  "sha256-lAKCPkxDptKzAn0QrmIZmmt+RNiMMXXgZ0II7fp4Aas="
  ],
  [
   "cutting-material-cost.js",
@@ -122,7 +122,7 @@ const ASSETS=[
  ],
  [
   "work-analytics.js",
-  "sha256-QvO9FLxNGvym5GRcXmYm8II7UNA0iMPGsqZ1QP4LONs="
+  "sha256-W31doOhmkuei56QWAPCqht8dRmbsP3GYnFx/BBgtk0A="
  ],
  [
   "estimate-pricing.js",
@@ -130,19 +130,71 @@ const ASSETS=[
  ],
  [
   "order-planning-shared.js",
-  "sha256-ezxLTgEBjQhm1gDEXnsliJOATB7cV46DNWba1cqfaz0="
+  "sha256-Zhm9pPKguqbKSqJbNI/JbDdFkyoCHCmcapUGE+CQ7Oo="
  ],
  [
   "order-planning.js",
-  "sha256-4JBXJ5AA4dL8BHLw0iVxttYbUqV8qkmU7idqaYFiX+Y="
+  "sha256-X7OGHysh1Yy2J3DpS/MrXCS3SoH2hOP4oW/KhQlkN5A="
  ],
  [
   "order-planning-ui.js",
-  "sha256-j/7oX5l4j3GAREkqHuuqfuA01CUnHU932kl6eh3IL/Q="
+  "sha256-UEnFCUJMo3f2W4Rp1ssn8eLeD9PPvskmS9QFZy6G+34="
+ ],
+ [
+  "multi-ai-exchange.js",
+  "sha256-NPZmqVX74PSsePejnH7797y5ap8zNSaOQrLvvKhlNe8="
+ ],
+ [
+  "cost-compare.js",
+  "sha256-rFlTKeWpuI/r9sK+o//bPC/2xyCzp6VNOIxA0wVmakw="
  ],
  [
   "order-finance-breakdown.js",
-  "sha256-AaQGwZUQKIBhSTKZdYH8cArSAxBchvd5SW1kBX4fsvU="
+  "sha256-wxHIlhPT6vyKd9Pm8RhX8/v7UjOYJN6a2GdnMEzMQks="
+ ],
+ [
+  "ua-measurements.js",
+  "sha256-K2dwlwQzTS+3bv/om3fdhrHNWXGgkZF74nk5JJavEAE="
+ ],
+ [
+  "ua-norms-cutting.js",
+  "sha256-+MtUU6rA5EGzoKAFBvPW2m2N9YRnq6P9ALTourI0vl0="
+ ],
+ [
+  "ua-order-commercial.js",
+  "sha256-tz8Ybj1kXmj7o3k7m+tM+s4XRmjaC2FNhrHT0LMu3CE="
+ ],
+ [
+  "ua-import-schema.js",
+  "sha256-dCgubnKINXHqAYj5RUmtVrT4dsr/uIEcqKzvSNOZI0I="
+ ],
+ [
+  "universal-ai-task.js",
+  "sha256-Dv3w34XrEfHU6IDV8BC/MKRWRs6D5qnxANUGbXKkNqM="
+ ],
+ [
+  "ai-providers.js",
+  "sha256-enxy0I9/CJ/u9UAraw5NIbEjNV8TvDI80gLnSueT9BM="
+ ],
+ [
+  "ua-response.js",
+  "sha256-RLjM4LZvINfC7YqEHs8GmeY/IKg4NpbZD6WgeCfdmh0="
+ ],
+ [
+  "ua-response-ui.js",
+  "sha256-dXNdZMGdT87I9+/c9cRGgm0qogBORB9iYzYjH/PaT9k="
+ ],
+ [
+  "ai-handoff.js",
+  "sha256-CMpDcKjpJfqEUfFb0/Pj2+hPZwP1h8PyG2Vpej9ssDo="
+ ],
+ [
+  "mobile-ux-nav.js",
+  "sha256-ppgUddIlHBsKTnbFL7gruhavDihzK71Dzau83UuxwVo="
+ ],
+ [
+  "mobile-ux-orders.js",
+  "sha256-Bq+cB+yvjlKCSVrixW1KFYjRDhK8qzd1Mbmswt4GEEk="
  ],
  [
   "pwa-update.js",
