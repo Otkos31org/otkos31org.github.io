@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.34.0-f0787cbbe2769db9';
+const CACHE='otkos31-test-v127-preview31.34.0-788c02721110b242';
 const ASSETS=[
  [
   "./",
-  "sha256-+n0BQ/HR6BYfX7UJc7BD4lHokpq45vlWLq+gXE3il7I="
+  "sha256-B/d/6tSo7ZES/LsWG+Pt72HrFjYSTl3PdNW6Nx+BscQ="
  ],
  [
   "icon-512.png",
@@ -130,15 +130,15 @@ const ASSETS=[
  ],
  [
   "order-planning-shared.js",
-  "sha256-Zhm9pPKguqbKSqJbNI/JbDdFkyoCHCmcapUGE+CQ7Oo="
+  "sha256-+OHPxcV5PT7XMsCKARKNuT/MfM77Qd/2YzOC4vXRLRc="
  ],
  [
   "order-planning.js",
-  "sha256-kgNgDeJ4Y1974FuuGSbcYbfh+gH4NG7G8cimjPAN/rs="
+  "sha256-4p6jEx4lHE38VwhQTa8bm6WPsTcBRaU/B6dVyUfziiA="
  ],
  [
   "order-planning-ui.js",
-  "sha256-4N3AenngQH9u6CX/Rdrn1f+Krr6i6ogbXYtAQpEmu7I="
+  "sha256-riEkq5UDjQp8hIllBwH7uYslILozNdsIqe4DMSmvA+k="
  ],
  [
   "multi-ai-exchange.js",
@@ -162,7 +162,7 @@ const ASSETS=[
  ],
  [
   "ua-order-commercial.js",
-  "sha256-tz8Ybj1kXmj7o3k7m+tM+s4XRmjaC2FNhrHT0LMu3CE="
+  "sha256-WqlnOU00tOICV6Eomx+5vs8CykNkoeQTZeaCiXl3VUk="
  ],
  [
   "ua-import-schema.js",
@@ -170,7 +170,7 @@ const ASSETS=[
  ],
  [
   "universal-ai-task.js",
-  "sha256-Dv3w34XrEfHU6IDV8BC/MKRWRs6D5qnxANUGbXKkNqM="
+  "sha256-hku6HLyYH6i9vomNGQ917vOO+tRketR1Rpz1mZCm98Y="
  ],
  [
   "ai-providers.js",
