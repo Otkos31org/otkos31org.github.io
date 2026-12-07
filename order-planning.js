@@ -120,6 +120,50 @@ function compare(input,saved,shared=root.OtOrderShared){
  });
  return {...spec,config,variants,bars};
 }
+
+// Read-only view: cut costs are not stock, and sill geometry is not a purchase quantity.
+function materialsOverview({variant=null,sills=[]}={}){
+ const calculated=(variant?.costs??[]).filter(row=>row.category==='Материалы')
+  .map(({name,qty,unit,price,amount})=>({name,qty,unit,price,amount}));
+ const bySill=new Map();
+ for(const {material,depth,length,count} of sills){
+  const key=JSON.stringify([material,depth]);
+  const group=bySill.get(key)??{material,depth,count:0,area:0};
+  group.count+=count;
+  group.area+=length*depth*count/1e6;
+  bySill.set(key,group);
+ }
+ const sillGeometry=[...bySill.values()].map(row=>({...row,area:round(row.area)}));
+ const check=['Перлфикс','Грунтовка','Очиститель','Подкладки','Стартовый профиль'];
+ if(sillGeometry.length)check.push('Заглушки','Соединители');
+ return {calculated,sillGeometry,check};
+}
+
+function materialsDraft(rows=[],shared=root.OtOrderShared){
+ if(!Array.isArray(rows)||rows.length>300)throw Error('Допустимо не больше 300 ручных позиций.');
+ const seen=new Set(),normalized=[],lines=[];
+ const text=(value,label)=>{
+  if(typeof value!=='string'||!value.trim()||value.trim().length>200)throw Error('Укажите '+label+'.');
+  return value.trim().replace(/\s+/gu,' ');
+ };
+ const key=value=>value.toLocaleLowerCase('ru').replace(/ё/g,'е');
+ let missingPrices=0;
+ for(const row of rows){
+  if(!row||typeof row!=='object'||Array.isArray(row))throw Error('Некорректная позиция материала.');
+  const name=text(row.name,'название материала'),unit=text(row.unit,'единицу измерения');
+  const identity=JSON.stringify([key(name),key(unit).replace(/\.+$/u,'')]);
+  if(seen.has(identity))throw Error('Материал с такой единицей уже есть в черновике. Измените существующую строку.');
+  seen.add(identity);
+  const qty=number(row.qty,'количество материала',true);
+  const price=row.price===null?null:number(row.price,'закупочная цена материала');
+  const amount=price===null?null:shared.lineCents(qty,price);
+  if(amount===null)missingPrices++;
+  const item={name,unit,qty,price};
+  normalized.push(item);
+  lines.push({...item,amount});
+ }
+ return {rows:normalized,lines,knownTotal:sumCents(lines.filter(line=>line.amount!==null)),missingPrices};
+}
 function quote(rows,{project,version,mode,vat},shared=root.OtOrderShared){
  number(vat,'НДС в КП',false,100);
  if(!['simple','extended'].includes(mode)||!Array.isArray(rows)||!rows.length||rows.length>300)throw Error('Добавьте позиции КП');
@@ -210,6 +254,35 @@ function productionCostSource({order,plan},shared=root.OtOrderShared){
   return {id,name,unit,qty,price,amount:shared.lineCents(qty,price),orderId:order.id};
  });
  return {rows,total:sumCents(rows)};
+}
+
+// Presentation only: an imported row with an unclear name remains visible and ungrouped.
+function calculationCostGroups(source){
+ const groups=[
+  {id:'labour',label:'Зарплата',rows:[],total:null},
+  {id:'materials',label:'Материалы и сэндвич',rows:[],total:null},
+  {id:'extras',label:'Прочие расходы',rows:[],total:null},
+  {id:'unassigned',label:'Без категории',rows:[],total:null},
+ ];
+ const by=Object.fromEntries(groups.map(g=>[g.id,g]));
+ function group(row){
+  if(row.category==='labour'||row.category==='materials')return row.category;
+  if(row.category==='transport'||row.category==='extras')return 'extras';
+  if(row.category!=null&&row.category!=='')return 'unassigned';
+  const name=String(row.name??'').normalize('NFKC').trim().toLowerCase().replace(/ё/g,'е');
+  const end='(?=$|[\\s,.:;(/\\-])';
+  const matches=[
+   ['labour','зарплата|оплата труда|монтаж|демонтаж|монтажные работы|зарплата монтажников'],
+   ['materials','материалы|расходники|сэндвич(?:[- ]панель|[- ]панели)?|пен[аы]|монтажная пена|cosmofen|космофен|малярная лента|лента|f[-– ]?профиль|ф[-– ]?профиль|перлфикс|грунт|грунтовка|очиститель|мешки|подкладк[аи]|подоконник(?:и)?|соединител[ьи]|заглушк[аи]|стартовый профиль|жидкий пластик|герметик|саморезы'],
+   ['extras','транспорт|доставка|аренда|логистика|вывоз|парковка|прочие расходы|дополнительные расходы|доп\\. расходы'],
+  ];
+  return matches.find(([,p])=>new RegExp('^(?:'+p+')'+end,'u').test(name))?.[0]??'unassigned';
+ }
+ if(!source?.rows?.length)return {total:null,groups};
+ for(const row of source.rows)by[group(row)].rows.push({...row});
+ for(const g of groups)g.total=g.rows.length?sumCents(g.rows):null;
+ if(sumCents(groups.map(g=>({amount:g.total??0})))!==source.total)throw Error('Итог групп не совпадает со сметой');
+ return {total:source.total,groups};
 }
 
 // Each offer and cost line enters the plan once. Amounts and allocations are in kopecks.
@@ -506,5 +579,5 @@ function adjustmentPreview(lines,rules){
  }
  return {rows,history,totals:Object.fromEntries(domains.map(d=>[d,{before:sumCents(rows.filter(x=>x.domain===d).map(x=>({amount:x.original}))),after:sumCents(rows.filter(x=>x.domain===d))}]))};
 }
-root.OtOrderPlanning={validatePaidWorks,validateSills,validateNormalizedSills,adjustmentPreview,commercialScenario,jointQuote,allocateOverheads,allocateOverhead,allocateCommonCosts,consolidateProjects,terms,windowCutPlanning,panelDimensions,measurementVolume,compare,quote,finance,previewChatOrders,importedOrderFinance,orderQuote,savedQuoteFinance,proposedQuotePrice,quoteAtPrice,productionFinance,productionCostSource};
+root.OtOrderPlanning={validatePaidWorks,validateSills,validateNormalizedSills,adjustmentPreview,commercialScenario,jointQuote,allocateOverheads,allocateOverhead,allocateCommonCosts,consolidateProjects,terms,windowCutPlanning,panelDimensions,measurementVolume,compare,materialsOverview,materialsDraft,quote,finance,previewChatOrders,importedOrderFinance,orderQuote,savedQuoteFinance,proposedQuotePrice,quoteAtPrice,productionFinance,productionCostSource,calculationCostGroups};
 })(globalThis);
