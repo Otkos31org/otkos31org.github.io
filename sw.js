@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.38.0-b2ac418f924320f9';
+const CACHE='otkos31-test-v127-preview31.39.0-99c79ac9dfc4c099';
 const ASSETS=[
  [
   "./",
-  "sha256-SJUJzlZ9zYfFiK2RClgkafaZuo8wrRp0M6pTlSiPUQc="
+  "sha256-leSDSMFX5g/J9i5Fw7G0ehbu6gWgy8lBFd4Sj6sodas="
  ],
  [
   "icon-512.png",
@@ -90,7 +90,7 @@ const ASSETS=[
  ],
  [
   "cutting-map.js",
-  "sha256-xvGw/rdxEbn6rWSpsODpqZ/t88U4XXqFhs0+tY8DxIU="
+  "sha256-snfluNuGggKXqS17R4+L/Ixlj2FEd+ayIEoEuh5uQpE="
  ],
  [
   "cutting-remnant-shape.js",
@@ -142,7 +142,7 @@ const ASSETS=[
  ],
  [
   "calculation-packet.js",
-  "sha256-nDYK9uFDIte8v8CCTVg1uP2s1jyYm/DcbPCKc2n5Y4U="
+  "sha256-IQAkBAU/H4XIxF0ZDFoNaOUGnT0lY863azUpKhjIMU4="
  ],
  [
   "calculation-editor.js",
@@ -150,11 +150,19 @@ const ASSETS=[
  ],
  [
   "calculation-card.js",
-  "sha256-gQjh7soWEW1S8GUMl2xbhaNfUiUgqLnP3qrBkxUeWGI="
+  "sha256-YVCNQ3ao3K7XSA/UpUwGYy7BE8lb7IZGwoLjdhB1ZqE="
+ ],
+ [
+  "order-photos.js",
+  "sha256-pFgWBPsud6xD4RiutcvYzqQsFx5hs3vuzEH/vDlLmy8="
  ],
  [
   "multi-ai-exchange.js",
   "sha256-1F6xwbF55ff9tOU03L5DWZZ/DvzdKhgL5s9ruoZmXC4="
+ ],
+ [
+  "full-review-import.js",
+  "sha256-Vp6cfVvmyYOqSV+LqPW1ZTNPKyG7aSUYgF8HCrx2uJ0="
  ],
  [
   "cost-compare.js",
@@ -259,7 +267,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  }
 })()));
 self.addEventListener('message',e=>{
- if(e.data==='OT_QUERY_DATA_SCHEMA')e.ports[0]?.postMessage({schema:6});
+ if(e.data==='OT_QUERY_DATA_SCHEMA')e.ports[0]?.postMessage({schema:7});
  if(e.data==='ACTIVATE_UPDATE')e.waitUntil(self.skipWaiting());
 });
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
