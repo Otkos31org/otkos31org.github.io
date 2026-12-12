@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.34.0-2650d9e446339077';
+const CACHE='otkos31-test-v127-preview31.34.0-86abb453bf133542';
 const ASSETS=[
  [
   "./",
-  "sha256-dN86Q2OAfToJJKXcnF271RTnOKybrtQDI99M87ZubzQ="
+  "sha256-KBg03f64mX4E1nKl+wtb04Wyw5wmigjSnQWMoup6jZY="
  ],
  [
   "icon-512.png",
@@ -22,7 +22,7 @@ const ASSETS=[
  ],
  [
   "assistant-rules.js",
-  "sha256-9GJmX2qVZMx4LIMdMmtHSeg9ZUPSBZmX+UoSqWMHHJw="
+  "sha256-ERNSmlr4oE/5lYVlFzj2lnvnHziek1nLa7V2YHlMD2E="
  ],
  [
   "lamination-plan.js",
@@ -58,7 +58,7 @@ const ASSETS=[
  ],
  [
   "object-stock.js",
-  "sha256-4jHWsE9fJmfWkOKjufiNaJe1kWFgCzYgg6/EJh734BM="
+  "sha256-MH1tCX8ZNKSk2s+4T6r7wszcE54O/zwEh8tH3ICrxXg="
  ],
  [
   "brigade-directory.js",
@@ -70,7 +70,7 @@ const ASSETS=[
  ],
  [
   "brigade-stage.js",
-  "sha256-FqT8iyvPbx380ByGeyA7oTQjpRcuC3uR7BuiOrQMqZ0="
+  "sha256-hJSHdE14zjp6qnsrZOdLzZIjlOIHPZmph5aQgUsVaCQ="
  ],
  [
   "material-usage-plan.js",
@@ -82,7 +82,7 @@ const ASSETS=[
  ],
  [
   "cutting-stock.js",
-  "sha256-4kEYKExrSVouSp8VUqo4QgQYPaBtYRBCzdpIL+4v2eQ="
+  "sha256-iwZtjqi/cnFbQca+FY/JSZMwkZJrood/jBwwmFKfVrM="
  ],
  [
   "cutting-engine.js",
@@ -114,15 +114,15 @@ const ASSETS=[
  ],
  [
   "project-window-types.js",
-  "sha256-rrATEhomx/Zr48oZ5Tcn6lkp8lNOxWX5p+MJ6+P2Vxo="
+  "sha256-mSay6KRf1vKXjdpmTgy3BUbN62sHWxXdHh82zSUh0gk="
  ],
  [
   "project-window-types-ui.js",
-  "sha256-DL80okGaY+YubvO5Tag1CYjdOrUP85idw1v26pHN8LA="
+  "sha256-yTf4dKY8FXDJPqgBjR3drvU2GhqnpLmQ/21WihimQu8="
  ],
  [
   "work-analytics.js",
-  "sha256-W31doOhmkuei56QWAPCqht8dRmbsP3GYnFx/BBgtk0A="
+  "sha256-fO3WorgD9rYctlTYpzhSZDaWSag/phTW2LbhnzmUei0="
  ],
  [
   "estimate-pricing.js",
@@ -134,23 +134,23 @@ const ASSETS=[
  ],
  [
   "order-planning.js",
-  "sha256-zlCiMtH7Ir9mMxTI8DYkbx0OQi4c488zjrmaM29EYR0="
+  "sha256-gkyLlXWpe2BbUB8BDDN7Eh1pR3yNRPuJOYflEthZpbg="
  ],
  [
   "order-planning-ui.js",
-  "sha256-JtSZZkeMQjMnJoYyH2oKCQvBQeNwI85j942Y0gnCEIg="
+  "sha256-FrOE0CPKqX9YoNmQ85ImiLH0wjNnBlZOdbWkU38ANSA="
  ],
  [
   "multi-ai-exchange.js",
-  "sha256-NPZmqVX74PSsePejnH7797y5ap8zNSaOQrLvvKhlNe8="
+  "sha256-1F6xwbF55ff9tOU03L5DWZZ/DvzdKhgL5s9ruoZmXC4="
  ],
  [
   "cost-compare.js",
-  "sha256-rFlTKeWpuI/r9sK+o//bPC/2xyCzp6VNOIxA0wVmakw="
+  "sha256-R6M7dCRGBD2iUjLxzLz9sTD4e+bAmtI10ziHG3T7AW8="
  ],
  [
   "order-finance-breakdown.js",
-  "sha256-wxHIlhPT6vyKd9Pm8RhX8/v7UjOYJN6a2GdnMEzMQks="
+  "sha256-c/CSX3LRjXvyxtKsyD26+4YACzRxCaKPngISaIMkF2s="
  ],
  [
   "ua-measurements.js",
@@ -198,7 +198,7 @@ const ASSETS=[
  ],
  [
   "pwa-update.js",
-  "sha256-Fxhzg7YpD8Y1FIqyOaBVbwwsNHwXbSnVn4D/VEL/acU="
+  "sha256-i+hJiw5JsGm6jZ00jhOjpKrXz6xz7/23mRUafuSLu8A="
  ]
 ];
 if (self.registration.scope !== "https://otkos31org.github.io/" || self.location.href !== "https://otkos31org.github.io/sw.js") {
@@ -246,7 +246,10 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   throw error;
  }
 })()));
-self.addEventListener('message',e=>{if(e.data==='ACTIVATE_UPDATE')e.waitUntil(self.skipWaiting());});
+self.addEventListener('message',e=>{
+ if(e.data==='OT_QUERY_DATA_SCHEMA')e.ports[0]?.postMessage({schema:6});
+ if(e.data==='ACTIVATE_UPDATE')e.waitUntil(self.skipWaiting());
+});
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
  await Promise.all((await caches.keys()).filter(k=>k.startsWith('otkos31-test-')&&k!==CACHE).map(k=>caches.delete(k)));
  await self.clients.claim();

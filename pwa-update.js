@@ -11,6 +11,16 @@
  const label = document.querySelector('#ot-release-label span');
  label.textContent = preview ? 'TEST • isolated preview' : 'ТЕСТ · v' + window.otVersion;
  if (preview) { button.hidden = restore.hidden = true; return; }
+ // Identify the document served by the active cache, not the package on the network.
+ const buildBadge = document.getElementById('ot-test-build');
+ const testSha = buildBadge?.dataset.sourceSha;
+ if (/^[0-9a-f]{40}$/.test(testSha ?? '')) {
+  buildBadge.textContent = testSha.slice(0,7);
+  buildBadge.title = 'Исходный коммит ТЕСТ ' + testSha;
+  buildBadge.setAttribute('aria-label', 'Коммит тестовой сборки ' + testSha.slice(0,7));
+  buildBadge.onclick = () => alert('Исходный коммит тестовой сборки\n' + testSha);
+  buildBadge.hidden = false;
+ }
 
  function snapshot() {
   const storage = window.localStorage;
@@ -91,6 +101,21 @@
    onChange();
   });
  }
+ function queryDataSchema(worker) {
+  return new Promise(resolve => {
+   if (!worker) { resolve(1); return; }
+   const channel = new MessageChannel();
+   const finish = value => {
+    clearTimeout(timer);
+    channel.port1.close();
+    resolve(Number.isSafeInteger(value) && value >= 1 ? value : 1);
+   };
+   const timer = setTimeout(() => finish(1),1500);
+   channel.port1.onmessage = ({data}) => finish(data?.schema);
+   try { worker.postMessage('OT_QUERY_DATA_SCHEMA',[channel.port2]); }
+   catch (_) { finish(1); }
+  });
+ }
  button.onclick = async () => {
   button.disabled = true;
   try {
@@ -103,7 +128,21 @@
    }
    const waiting = reg.waiting;
    if (!waiting && !changed) { alert('Установлена актуальная версия'); return; }
+   let targetSchema = 1;
+   const requiredSchema = () => Math.max(
+    window.otUpdateDataSchema(localStorage.getItem(primary)),
+    window.otUpdateDataSchema(localStorage.getItem(primary+'-previous-good'))
+   );
+   const incompatible = () => Error('Сборка несовместима со схемой журнала. Оставьте текущую версию и установите совместимую сборку.');
+   const verifyTarget = async () => {
+    if (requiredSchema() <= targetSchema) return;
+    targetSchema = await queryDataSchema(waiting || sw.controller);
+    if (requiredSchema() > targetSchema) throw incompatible();
+   };
+   await verifyTarget();
    if (!confirm('Сохраните открытые изменения. Применить обновление?')) return;
+   await verifyTarget();
+   if (requiredSchema() > targetSchema) throw incompatible();
    snapshot();
    if (changed && !waiting) { location.reload(); return; }
    requested = waiting;

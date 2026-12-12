@@ -10,7 +10,7 @@ const number=(input,label)=>{
  return Number(input.value);
 };
 
-function materialsDraftPanel(parent,{initial,save,readCatalog,editable}){
+function materialsDraftPanel(parent,{initial,save,readCatalog,editable,readPreview,startPreview=false}){
  const add=(tag,label,host=parent)=>{
   const el=document.createElement(tag);el.textContent=label;host.append(el);return el;
  };
@@ -25,12 +25,16 @@ function materialsDraftPanel(parent,{initial,save,readCatalog,editable}){
  let draft,expected=JSON.stringify(initial);
  try{draft=model.materialsDraft(initial);}catch(e){announce(e.message+' Сохранённые данные не изменены.');return panel;}
  const qty=value=>value.toLocaleString('ru-RU',{maximumFractionDigits:9});
- function draw(){
+ function draw(focusPreview=false){
   body.replaceChildren();
   const subtotal=draft.missingPrices===draft.lines.length?'цены не указаны':
    (draft.missingPrices?'по указанным ценам ':'')+rub(draft.knownTotal/100);
   title.textContent='Ручные материалы · '+draft.lines.length+(draft.lines.length?' · '+subtotal:'');
   add('p','Черновик отдельно от сметы, КП и склада. Добавляйте материалы, которых нет в расчёте.',body);
+  if(readPreview&&draft.lines.length){
+   const compare=button('Сравнить со сметой',preview);
+   if(focusPreview)compare.focus();
+  }
   if(draft.missingPrices)add('p','Без цены: '+draft.missingPrices+'. Эти строки не входят в указанную сумму.',body);
   for(const [i,row] of draft.lines.entries()){
    const line=add('div','',body);line.className='manual-material-line';
@@ -40,6 +44,69 @@ function materialsDraftPanel(parent,{initial,save,readCatalog,editable}){
   }
   if(editable)button('+ Материал',()=>edit(-1));
   else add('p','Редактирование недоступно для закрытого заказа.',body);
+ }
+ function preview(){
+  body.replaceChildren();status.hidden=true;
+  const view=add('section','',body);view.dataset.materialPreview='';
+  const heading=add('h3','Сравнение со сметой',view);heading.tabIndex=-1;
+  add('p','Отметьте материалы, чтобы увидеть затраты и прибыль при той же цене заказчику. Выбор действует только в предпросмотре.',view);
+  const choices=add('div','',view),controls=[];
+  const totals=add('div','',view);totals.setAttribute('aria-live','polite');
+  const actions=add('div','',view);actions.className='manual-preview-actions';
+  const reset=button('Снять выбор',()=>{
+   refresh([]);choices.querySelector('input:not(:disabled)')?.focus();
+  },actions);
+  button('К списку материалов',()=>{status.hidden=true;draw(true);},actions);
+  const prices={saved:'сохранённый подбор',approved:'утверждённое КП',draft:'черновик КП',legacy:'сохранённое КП'};
+  const money=cents=>cents==null?'—':rub(cents/100);
+  const margin=value=>value==null?'—':qty(Math.round(value*100)/100)+' %';
+  function refresh(selected){
+   totals.replaceChildren();
+   let state;
+   try{state=readPreview(selected,expected);}
+   catch(error){
+    choices.replaceChildren();reset.disabled=true;
+    add('p','Сравнение недоступно. '+error.message,totals);return;
+   }
+   for(const row of state.lines){
+    let control=controls[row.index];
+    if(!control){
+     const label=add('label','',choices);label.className='manual-preview-choice';
+     const input=add('input','',label);input.type='checkbox';input.dataset.previewIndex=row.index;
+     const text=add('span','',label);add('strong',row.name,text);
+     control=controls[row.index]={input,note:add('small','',text)};
+     input.onchange=()=>refresh(controls.flatMap(({input},index)=>input.checked?[index]:[]));
+    }
+    control.input.checked=row.selected;
+    control.input.disabled=row.status==='duplicate'||row.status==='review';
+    const note=row.status==='duplicate'?'уже в смете':row.status==='review'?'сверьте название и единицу':
+     row.amount===null?'цена не указана':money(row.amount);
+    control.note.textContent=qty(row.qty)+' '+row.unit+' · '+note;
+   }
+   reset.disabled=state.selectedCount===0;
+   const fixed=add('p','Цена заказчику'+(state.priceSource?' ('+prices[state.priceSource]+')':'')+' · ',totals);
+   add('strong',rub(state.price),fixed).dataset.previewMetric='price';
+   if(state.priceError)add('p','Проверьте цену заказчику. '+state.priceError,totals);
+   else if(state.price===null)add('p','Цена заказчику пока не определена.',totals);
+   else if(state.priceSource==='legacy')add('p','В сохранённом КП нет условий для расчёта прибыли.',totals);
+   const subtotal=add('p','Выбрано: '+state.selectedCount+' · '+(state.missingPrices?'по известным ценам':'затраты на выбранное')+' ',totals);
+   add('strong',money(state.knownAdded),subtotal).dataset.previewMetric='knownAdded';
+   if(state.missingPrices)add('p','Без цены: '+state.missingPrices+'. Для полного итога укажите закупочные цены в черновике.',totals);
+   if(state.baseCost===null)add('p','Плановая себестоимость пока не определена.',totals);
+   const table=add('table','',totals);table.className='manual-preview-totals';table.setAttribute('aria-label','Влияние выбора на расчёт');
+   if(state.costSource)add('caption',state.costSource==='imported'?'Себестоимость по импортированной смете':'Себестоимость по замерам',table);
+   const head=add('tr','',add('thead','',table));
+   for(const label of ['Показатель','Сейчас','С выбором'])add('th',label,head).scope='col';
+   const rows=add('tbody','',table);
+   const metric=(label,beforeKey,before,afterKey,after)=>{
+    const line=add('tr','',rows);add('th',label,line).scope='row';
+    add('td',before,line).dataset.previewMetric=beforeKey;add('td',after,line).dataset.previewMetric=afterKey;
+   };
+   metric('Себестоимость','baseCost',money(state.baseCost),'nextCost',money(state.nextCost));
+   metric('Прибыль','profitBefore',rub(state.before?.profit??null),'profitAfter',rub(state.after?.profit??null));
+   metric('Маржинальность','marginBefore',margin(state.before?.margin),'marginAfter',margin(state.after?.margin));
+  }
+  refresh([]);heading.focus();
  }
  function persist(rows,message){
   const next=model.materialsDraft(rows);
@@ -95,7 +162,9 @@ function materialsDraftPanel(parent,{initial,save,readCatalog,editable}){
   },form);
   name.focus();
  }
- draw();return panel;
+ if(startPreview&&readPreview&&draft.lines.length){panel.open=true;preview();}
+ else draw();
+ return panel;
 }
 
 function productionPanel(parent,load){
@@ -228,9 +297,18 @@ function open(ctx,initial){
  }
  const fail=e=>{status.textContent=e.message;};
  const actions=el('div','');actions.className='ot-planning-nav';
- const body=el('div','');
+ const body=el('div','');body.className='ot-planning-body';
  const status=el('p','');
  status.setAttribute('role','status');
+ el('style',`
+  dialog[data-order-planning][data-planning-tab=quote]>:is(.ot-planning-nav,.ot-planning-body){
+   box-sizing:border-box;min-inline-size:0;max-inline-size:100%;overflow-x:clip;overflow-wrap:anywhere
+  }
+  dialog[data-order-planning][data-planning-tab=quote] :is(button,input,select,fieldset,details,summary){
+   box-sizing:border-box;min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere
+  }
+  dialog[data-order-planning][data-planning-tab=quote] [data-quote-draft] input{min-block-size:48px}
+ `);
  function button(label,fn,parent=body){
   const b=el('button',label,parent);
   b.type='button';
@@ -786,8 +864,12 @@ function open(ctx,initial){
      if(JSON.stringify(latest)+JSON.stringify(get())!==estimates.key)throw Error('Данные изменились. Повторите сравнение.');
      const o=current();
      normative?.assertCurrent();
-     ctx.save({calculationV1:{terms:cfg,chosen:v.index,measurements:JSON.stringify(latest)},
-      cuttingSettings:{...o.cuttingSettings,width:v.format.length,height:v.format.width}});
+     const calculationV1={terms:cfg,chosen:v.index,measurements:JSON.stringify(latest)};
+     const cuttingSettings={...o.cuttingSettings,width:v.format.length,height:v.format.width};
+     if(JSON.stringify(calculationV1)!==JSON.stringify(o.calculationV1)||
+        JSON.stringify(cuttingSettings)!==JSON.stringify(o.cuttingSettings)){
+      ctx.save({calculationV1,cuttingSettings});
+     }
      normative?.load();
      status.textContent='Выбран формат '+v.title+' · '+rub(v.total/100);
     },row);
@@ -1057,6 +1139,9 @@ function open(ctx,initial){
   el('h3','Просчёт и коммерческие предложения',body);
   el('p',current().name,body);
   const state=el('div','',body);state.className='ot-quote-summary';state.dataset.quoteState='';state.setAttribute('aria-live','polite');
+  const planPreview=fold(body,'Что изменится в расчёте',true);
+  planPreview.dataset.quotePlanPreview='';
+  const planMetrics=el('div','',planPreview);
   const savedDetails=fold(body,'Позиции зафиксированного КП');
   const group=el('div','',body);
   for(const [key,title] of [['simple','Простое КП'],['extended','Расширенное КП']]){
@@ -1108,6 +1193,7 @@ function open(ctx,initial){
    drawCustomerForms?.();
    state.replaceChildren();
    costs.replaceChildren();
+   planMetrics.replaceChildren();
    const order=current(),saved=order.quoteVersionsV1?.at(-1);
    savedDetails.hidden=!saved;
    if(saved&&savedDetails.dataset.version!==String(saved.version)){
@@ -1125,6 +1211,26 @@ function open(ctx,initial){
     el('p',lines.length?'Проверьте черновик: '+e.message:saved?'Черновика нет':'Добавьте позиции КП',state);return;
    }
    const fee=draft.fee??cfg.fee;
+   const preview=estimate(offer.total,optionalCost(),fee);
+   const length=value=>value>0?value.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:3})+' п.м.':'—';
+   const linearRows=offer.rows.filter(([,unit])=>/^(м|пм|мп|погм|погонныйметр)$/iu.test(unit.replace(/[.\s/]/g,'')));
+   const details=[
+    ['quote','Цена заказчику',rub(preview.revenue)],
+    ['linear','Сумма погонных строк КП',length(linearRows.reduce((n,r)=>n+r[2],0))],
+   ];
+   try{
+    const slopes=model.measurementVolume(ctx.measure()).metres;
+    const sills=(ctx.sills?.()??[]).reduce((n,s)=>n+s.length*s.count/1000,0);
+    details.push(['slopes','Откосы по замерам',length(slopes)],['sills','Подоконники по замерам',length(sills)],
+     ['measured','Итого производственный метраж',length(slopes+sills)]);
+   }catch{/* Invalid measurements cannot supply a production volume. */}
+   details.push(['cost','Производственные затраты без удержаний',rub(preview.cost)],
+    ['fee','Комиссия по черновику',rub(preview.fee)]);
+   if(draft.vat)details.push(['vat','Включённый НДС',rub(preview.vat)]);
+   details.push(['profit','Плановая прибыль по черновику',rub(preview.profit)],
+    ['margin','Маржинальность по черновику',percent(preview.margin)]);
+   for(const [key,label,value] of details)el('p',label+' · '+value,planMetrics).dataset.quotePlanMetric=key;
+   if(preview.cost===null)el('p','Производственные затраты не определены. Прибыль и маржинальность не рассчитаны.',planMetrics);
    const savedFee=saved?.fee??model.terms(order.importedTermsV1??order.calculationV1?.terms).fee;
    const volume=quoteVolume(offer);
    const basis=draft.pricingVolumeV1?.[draft.mode];
@@ -1168,9 +1274,11 @@ function open(ctx,initial){
    };
    const detail=fold(list,title());
    for(const [k,label] of ['Название','Единица','Количество','Цена, ₽'].entries()){
-    const f=input(detail,label,row[k],k<2?'text':'number');
+    const f=input(detail,label,row[k]??'','text');
+    if(k>=2)f.inputMode='decimal';
     f.oninput=()=>{
-     row[k]=k<2?f.value:f.value===''?null:Number(f.value);
+     const value=f.value.trim().replace(',','.');
+     row[k]=k<2?f.value:/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(value)?Number(value):null;
      detail.querySelector('summary').textContent=title();refresh();
     };
    }
