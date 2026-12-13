@@ -233,7 +233,26 @@ function materialsDraft(rows=[],shared=root.OtOrderShared){
  }
  return {rows:normalized,lines,knownTotal:sumCents(lines.filter(line=>line.amount!==null)),missingPrices};
 }
-function quote(rows,{project,version,mode,vat},shared=root.OtOrderShared){
+const customerPaymentTerms=value=>typeof value==='string'?value.replace(/\r\n?/g,'\n').trim():'';
+const customerConditionFields=Object.freeze([
+ ['customerPaymentTermsV1','Условия оплаты'],
+ ['customerWorkTimelineV1','Сроки выполнения'],
+ ['customerWarrantyTermsV1','Гарантийные условия'],
+].map(Object.freeze));
+function customerConditions(source){
+ return Object.fromEntries(customerConditionFields.map(([key])=>[key,customerPaymentTerms(source?.[key])]).filter(([,text])=>text));
+}
+function customerConditionLines(q){
+ const result=[], conditions=customerConditions(q);
+ for(const [key,label] of customerConditionFields){
+  if(conditions[key])result.push(label+':',conditions[key]);
+  const rows=(q.customerConditionsByProjectV1??[]).filter(s=>s.conditions[key]);
+  if(rows.length)result.push(label+' по подпроектам:',...rows.map(s=>s.name+' — '+s.conditions[key]));
+ }
+ return result;
+}
+function quote(rows,options,shared=root.OtOrderShared){
+ const {project,version,mode,vat}=options;
  number(vat,'НДС в КП',false,100);
  if(!['simple','extended'].includes(mode)||!Array.isArray(rows)||!rows.length||rows.length>300)throw Error('Добавьте позиции КП');
  const copy=rows.map(([name,unit,qty,price])=>{
@@ -242,7 +261,28 @@ function quote(rows,{project,version,mode,vat},shared=root.OtOrderShared){
   return [name.trim(),unit.trim(),qty,price];
  });
  const total=sumCents(copy.map(a=>({amount:shared.lineCents(a[2],a[3])})))/100;
- return {rows:copy,project,version,mode,vat,total};
+ return {rows:copy,project,version,mode,vat,total,...customerConditions(options)};
+}
+function customerQuoteText(q,shared=root.OtOrderShared){
+ const decimal=n=>String(n).replace('.',',');
+ const amount=n=>n.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const lines=['Коммерческое предложение',q.project+' · версия '+q.version,
+  ...q.rows.map(([name,unit,qty,price])=>name+' · '+decimal(qty)+' '+unit+' × '+decimal(price)+' ₽ = '+amount(shared.lineCents(qty,price)/100)+' ₽')];
+ if(q.discount)lines.push('Скидка: '+amount(q.discount)+' ₽');
+ lines.push('Итого: '+amount(q.total)+' ₽');
+ if(q.vat)lines.push('Включая НДС '+q.vat+'%');
+ const paid=q.pricingVolumeV1;
+ const {openings,metres}=paid??q.measurementVolume??{};
+ const hasOpenings=Number.isSafeInteger(openings)&&openings>0;
+ const hasMetres=Number.isFinite(metres)&&metres>0;
+ if(paid){
+  if(hasOpenings)lines.push('Окон в КП: '+openings);
+  if(hasMetres)lines.push('Оплачиваемый объём: '+amount(metres)+' п.м.');
+ }else if(hasOpenings&&hasMetres)lines.push('Окон: '+openings+' · Объём: '+amount(metres)+' п.м.');
+ if(hasMetres&&(paid||hasOpenings))lines.push('Цена за п.м.: '+amount(q.total/metres)+' ₽');
+ if(hasOpenings&&(paid||hasMetres))lines.push('Средняя цена за окно: '+amount(q.total/openings)+' ₽');
+ lines.push(...customerConditionLines(q));
+ return lines.join('\n');
 }
 function finance(revenue,cost,config,shared=root.OtOrderShared){
  const net=shared.lineCents(1,revenue),fee=Math.round(net*config.fee/100),vat=Math.round(net*config.vat/(100+config.vat));
@@ -306,7 +346,7 @@ function draftQuote(order,shared=root.OtOrderShared){
  const draft=order.quoteDraftsV1;
  if(!draft?.[draft.mode]?.length)return null;
  const offer=quote(draft[draft.mode],{
-  project:order.name,version:'черновик',mode:draft.mode,vat:draft.vat,
+  project:order.name,version:'черновик',mode:draft.mode,vat:draft.vat,...customerConditions(draft),
  },shared);
  offer.fee=draft.fee??terms(order.calculationV1?.terms??order.importedTermsV1).fee;
  offer.pricingVolumeV1=quotePricingVolume(offer,draft.pricingVolumeV1?.[draft.mode],draft.customerFormV1,shared);
@@ -864,12 +904,37 @@ function allocateOverheads(costs,projects,mode='meters',individual=[]){
  for(const c of individual){const i=projects.findIndex(p=>String(p.id)===String(c.orderId));if(i<0)throw Error('Расход относится к другому проекту');add(i,c.name,c.amount);}
  return result;
 }
-function jointQuote(projects,{project,version,grouped=false},shared=root.OtOrderShared){
+function jointQuote(projects,{project,version,grouped=false,format='source'},shared=root.OtOrderShared){
  if(!Array.isArray(projects)||!projects.length||new Set(projects.map(p=>String(p.id))).size!==projects.length)throw Error('Некорректный состав КП');
+ if(!['source','simple','extended'].includes(format))throw Error('Неизвестная форма сводного КП');
  const sources=[],rows=[],groups=new Map();let vat=null,expected=0;
- for(const p of projects){if(!p.quoteVersionsV1?.length)throw Error('Нет сохранённого КП: '+p.name);const offer=orderQuote(p,shared);const q=quote(offer.rows,{project:p.name,version:offer.version,mode:offer.mode,vat:offer.vat},shared);if(vat!==null&&vat!==q.vat)throw Error('Разные ставки НДС: '+p.name);vat=q.vat;const cents=shared.lineCents(1,q.total);if(cents!==shared.lineCents(1,offer.total))throw Error('Итог КП изменился: '+p.name);expected+=cents;sources.push({id:p.id,name:p.name,version:offer.version,quote:structuredClone(offer)});for(const row of q.rows){if(!grouped){rows.push([p.name+' / '+row[0],...row.slice(1)]);continue;}const key=JSON.stringify([row[0],row[1],row[3]]);const g=groups.get(key)||{row:[...row],cents:0,qty:0};g.qty+=row[2];g.cents+=shared.lineCents(row[2],row[3]);groups.set(key,g);}}
+ for(const p of projects){
+  if(!p.quoteVersionsV1?.length)throw Error('Нет сохранённого КП: '+p.name);
+  const offer=orderQuote(p,shared);
+  let q=quote(offer.rows,{...offer,project:p.name},shared);
+  if(vat!==null&&vat!==q.vat)throw Error('Разные ставки НДС: '+p.name);
+  vat=q.vat;
+  const cents=shared.lineCents(1,q.total);
+  if(cents!==shared.lineCents(1,offer.total))throw Error('Итог КП изменился: '+p.name);
+  if(format==='extended'&&q.mode!=='extended')throw Error('Нет сохранённого расширенного КП: '+p.name);
+  if(format==='simple'&&q.mode!=='simple'){
+   if(!offer.customerFormV1)throw Error('В сохранённом КП не настроена простая форма: '+p.name);
+   try{q=customerQuoteForms(offer,offer.customerFormV1,shared).simple;}
+   catch(e){throw Error(p.name+': '+e.message);}
+  }
+  expected+=cents;
+  sources.push({id:p.id,name:p.name,version:offer.version,quote:structuredClone(offer)});
+  for(const row of q.rows){
+   if(!grouped){rows.push([p.name+' / '+row[0],...row.slice(1)]);continue;}
+   const key=JSON.stringify([row[0],row[1],row[3]]);
+   const g=groups.get(key)||{row:[...row],cents:0,qty:0};
+   g.qty+=row[2];g.cents+=shared.lineCents(row[2],row[3]);groups.set(key,g);
+  }
+ }
  if(grouped)for(const g of groups.values()){g.row[2]=round(g.qty);if(shared.lineCents(g.row[2],g.row[3])!==g.cents)throw Error('Объединение меняет округление. Используйте разбивку по заказам.');rows.push(g.row);}
- const result=quote(rows,{project,version,mode:'extended',vat},shared);if(shared.lineCents(1,result.total)!==expected)throw Error('Итог объединённого КП не совпадает');return {...result,sources,grouped};
+ const result=quote(rows,{project,version,mode:format==='simple'?'simple':'extended',vat},shared);
+ if(shared.lineCents(1,result.total)!==expected)throw Error('Итог объединённого КП не совпадает');
+ return {...result,sources,grouped,...(format==='source'?{}:{format})};
 }
 function commercialScenario(rows,{cost,meters,fee,vat,newFee=fee,discount=0,scope='none',categories=[],selected=[],overrides={}},shared=root.OtOrderShared){
  number(fee,'комиссия',false,100);number(newFee,'новая комиссия',false,100);number(vat,'НДС',false,100);number(discount,'снижение цены',false,100);number(meters,'метраж');
@@ -910,5 +975,5 @@ function adjustmentPreview(lines,rules){
  return {rows,history,totals:Object.fromEntries(domains.map(d=>[d,{before:sumCents(rows.filter(x=>x.domain===d).map(x=>({amount:x.original}))),after:sumCents(rows.filter(x=>x.domain===d))}]))};
 }
 root.OtOrderPlanning={validatePaidWorks,validateSills,validateNormalizedSills,adjustmentPreview,commercialScenario,jointQuote,allocateOverheads,allocateOverhead,allocateCommonCosts,consolidateProjects,terms,windowCutPlanning,panelDimensions,measurementVolume,compare,measuredCostPlan,applyMeasuredCostOverrides,isInternalMeterWork,materialsOverview,materialsDraft,quote,customerQuoteForms,finance,previewChatOrders,importedOrderFinance,draftQuote,orderQuote,savedQuoteFinance,quotePricingVolume,proposedQuotePrice,quoteAtPrice,productionFinance,productionCostSource,calculationCostGroups};
-Object.assign(root.OtOrderPlanning,{importedCanSetMaterial,importedMetreWork,costMeasurementGroups,linkedImportedCosts,quotePricePreview,savedPricingPreview,manualMaterialsPreview});
+Object.assign(root.OtOrderPlanning,{importedCanSetMaterial,importedMetreWork,costMeasurementGroups,linkedImportedCosts,quotePricePreview,savedPricingPreview,manualMaterialsPreview,customerQuoteText,customerPaymentTerms,customerConditionFields,customerConditions,customerConditionLines});
 })(globalThis);

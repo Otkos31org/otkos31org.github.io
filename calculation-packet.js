@@ -135,6 +135,44 @@ function frozen(order,q){
  if(r.total!==q.total||r.vat!==q.vat||r.fee!==q.fee||JSON.stringify(r.rows)!==JSON.stringify(q.rows))throw Error('Снимок не соответствует выбранному КП');
  return s;
 }
+// Client geometry is independent of cutting, costs, stock and order history.
+function customerGeometry(order,q,{draft=false,measure,sills,ownOnly=false}={}){
+ const src=draft?{spec:measure?.(),sills:sills?.()}:frozen(order,q);
+ const positive=n=>Number.isFinite(n)&&n>0;
+ const rectangle=(w,h)=>[[0,0],[w,0],[w,h],[0,h]];
+ const result=[];
+ for(const [i,w] of (src?.spec?.rows??[]).entries()){
+  if(!Number.isSafeInteger(w.count)||w.count<1)continue;
+  const width=w.geometry==='rectangle'&&positive(w.width)&&positive(w.height)?w.width:null;
+  const height=width===null?null:w.height;
+  let outline=width===null?null:rectangle(width,height);
+  if(w.mode==='custom'&&w.nodes?.length>=3&&w.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)))
+   outline=w.nodes.map(({x,y})=>[x,y]);
+  const sides=(w.parts??[]).filter(p=>p.enabled!==false&&positive(p.length)&&positive(p.depth))
+   .map(p=>p.side+': '+p.length+' × '+p.depth+' мм');
+  const dimensions=width===null?sides:[width+' × '+height+' мм (ширина × высота)',...sides];
+  if(dimensions.length||outline)result.push({label:w.name||'Окно '+(i+1),count:w.count,dimensions,outline});
+ }
+ for(const row of src?.sills??[]){
+  if(ownOnly&&row.orderId!=null&&String(row.orderId)!==String(order.id))continue;
+  const {length,depth,count}=row;
+  if(!positive(length)||!positive(depth)||!Number.isSafeInteger(count)||count<1)continue;
+  result.push({label:row.label||'Подоконник',count,dimensions:[length+' × '+depth+' мм (длина × глубина)'],outline:rectangle(length,depth)});
+ }
+ return result;
+}
+function jointCustomerGeometry(projects,sources){
+ const orders=new Map(projects.map(o=>[String(o.id),o]));
+ return sources.map(({id,name,version,quote})=>{
+  const order=orders.get(String(id));
+  let rows=[];
+  if(order&&quote?.version===version){
+   // A missing or mismatched packet must not replace the saved quote with live geometry.
+   try{rows=customerGeometry(order,quote,{ownOnly:true});}catch{/* The commercial quote is still usable. */}
+  }
+  return {id,name,version,rows};
+ });
+}
 function previous(order,q){
  if(!q)return null;
  let finance;
@@ -192,6 +230,10 @@ function dossier(order,q,ctx){
   if(i===1&&s.reviewOrderNote)note(i,s.reviewOrderNote);
   table(i,'Состав предложения',['Наименование','Ед.','Кол-во','Цена','Сумма'],q.rows.map(a=>[a[0],a[1],fmt(a[2]),money(a[3]),money(amount(a)/100)]));
   note(i,'Итого   '+money(q.total)+'     ·     '+(q.vat?'В том числе НДС '+fmt(q.vat)+' %   '+money(r.result.vat):'НДС 0 %'));
+  if(i===0){
+   const conditions=model.customerConditionLines(validated);
+   if(conditions.length)note(i,conditions.join('\n'));
+  }
  }
  const material=r.rows('materials'),labour=r.rows('labour');
  const req=new Map();
@@ -418,5 +460,5 @@ function mount(parent,order,ctx){
   }catch(e){status.textContent=e.message;}
  };
 }
-root.OtCalcPacket={mount,snapshot,report,previous,live,dossier,pdf,archive};
+root.OtCalcPacket={mount,snapshot,report,previous,live,dossier,pdf,archive,customerGeometry,jointCustomerGeometry};
 })(globalThis);

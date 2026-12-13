@@ -322,7 +322,53 @@ var OtOrderShared = (() => {
     }
     page();
     const rows = (a) => a.forEach((r) => line(r.join(" | ")));
-    if (i === 0) quoteTable();
+    if (i === 0) {
+      quoteTable();
+      for (const [key, label] of [
+        ["customerPaymentTermsV1", "Условия оплаты"],
+        ["customerWorkTimelineV1", "Сроки выполнения"],
+        ["customerWarrantyTermsV1", "Гарантийные условия"]
+      ]) {
+        const value = s.quote[key];
+        const byProject = (s.quote.customerConditionsByProjectV1 ?? []).filter((s2) => s2.conditions[key]);
+        if (!value && !byProject.length) continue;
+        if (y + 72 > 1590) page();
+        if (value) {
+          line(label + ":");
+          line(value);
+        }
+        if (byProject.length) {
+          line(label + " по подпроектам:");
+          for (const { name, conditions } of byProject) line(name + " — " + conditions[key]);
+        }
+      }
+      if (s.customerGeometry?.length) {
+        page();
+        ctx.font = "bold 28px Arial";
+        line("Приложение · размеры и эскизы");
+        for (const { label, count, dimensions: dimensions2, outline } of s.customerGeometry) {
+          if (y + 220 > 1590) page();
+          ctx.font = "bold 24px Arial";
+          line(label + " · " + count + " шт.");
+          ctx.font = "24px Arial";
+          for (const size of dimensions2) line(size);
+          if (!outline) continue;
+          const bounds = outline.reduce(([l2, t2, r2, b2], [x, z]) => [Math.min(l2, x), Math.min(t2, z), Math.max(r2, x), Math.max(b2, z)], [Infinity, Infinity, -Infinity, -Infinity]);
+          const [l, t, r, b] = bounds, w = r - l, h = b - t;
+          if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) continue;
+          if (y + 170 > 1590) page();
+          line("Эскиз · условный масштаб");
+          const scale = Math.min(300 / w, 100 / h), top = y;
+          ctx.strokeStyle = "#334155";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          outline.forEach(([x, z], j) => ctx[j === 0 ? "moveTo" : "lineTo"](65 + (x - l) * scale, top + (z - t) * scale));
+          ctx.closePath();
+          ctx.stroke();
+          y += h * scale + 24;
+        }
+      }
+    }
     if (i === 1) {
       const { length, width } = sheetFormat(s.format);
       for (const [j, sheet] of s.sheets.entries()) {

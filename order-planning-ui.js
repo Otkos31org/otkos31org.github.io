@@ -1390,6 +1390,17 @@ function open(ctx,initial){
     draft[draft.mode]=b.next;render();
    },result);
   },adjust);
+  for(const [key,label] of model.customerConditionFields){
+   const caption=label+' для клиента';
+   const field=el('textarea','',el('label',caption,body));
+   field.setAttribute('aria-label',caption);
+   field.rows=3;field.value=draft[key]??'';
+   field.oninput=()=>{
+    if(field.value.trim())draft[key]=field.value;
+    else delete draft[key];
+   };
+  }
+  el('small','Необязательные условия для клиентского КП. Не меняют график работ, оплаты и начисления.',body);
   el('small','Черновик сохраняется только в этом заказе и не меняет зафиксированное КП.',body);
   button('Сохранить черновик',()=>{
    model.quote(lines,{project:current().name,version:'черновик',mode:draft.mode,vat:draft.vat});
@@ -1410,7 +1421,7 @@ function open(ctx,initial){
   const approval=el('div','',body);
   const offerForApproval=()=>{
    const o=current(), versions=o.quoteVersionsV1||[];
-   const snapshot={...model.quote(lines,{project:o.name,version:(versions.at(-1)?.version??0)+1,mode:draft.mode,vat:draft.vat}),fee:draft.fee??cfg.fee};
+   const snapshot={...model.quote(lines,{project:o.name,version:(versions.at(-1)?.version??0)+1,mode:draft.mode,vat:draft.vat,...model.customerConditions(draft)}),fee:draft.fee??cfg.fee};
    if(draft.mode==='extended'&&draft.customerFormV1){
     model.customerQuoteForms(snapshot,draft.customerFormV1);
     snapshot.customerFormV1=structuredClone(draft.customerFormV1);
@@ -1429,6 +1440,8 @@ function open(ctx,initial){
    approval.replaceChildren();
    const plan=offerForApproval(), previous=plan.versions.at(-1);
    el('p','Стоимость КП · '+(previous?rub(previous.total):'—')+' → '+rub(plan.snapshot.total),approval);
+   for(const [key,label] of model.customerConditionFields)
+    if(plan.snapshot[key]||previous?.[key])el('p',label+' в новой версии · '+(plan.snapshot[key]||'не указаны'),approval);
    for(const [key,label] of [['metres','Оплачиваемый объём всего КП, п.м.'],['openings','Окон в этом КП, шт.']]){
     const before=previous?.pricingVolumeV1?.[key],after=plan.snapshot.pricingVolumeV1[key];
     if(before!=null||after!==null)el('p',label+' · '+(before??'—')+' → '+(after??'—'),approval);
@@ -1495,6 +1508,8 @@ function open(ctx,initial){
   const form=el('select','',formLabel);
   form.setAttribute('aria-label','Форма из продажной сметы');
   form.add(new Option('Расширенное КП','extended'));form.add(new Option('Простое КП','simple'));
+  const geometryLabel=el('label','Размеры и эскизы в PDF',body);
+  const geometry=el('input','',geometryLabel);geometry.type='checkbox';
   const screen=document.createElement('div');
   function selectedQuote(){
    if(version.value==='legacy'){
@@ -1508,10 +1523,18 @@ function open(ctx,initial){
    if(!offer)throw Error('Добавьте позиции КП');
    return offer;
   }
+  function customerQuote(source=selectedQuote()){
+   const assignments=currentForms();
+   return assignments&&form.value==='simple'?model.customerQuoteForms(source,assignments).simple:source;
+  }
   function payload(i){
    if(i===0){
-    const source=selectedQuote(),assignments=currentForms();
-    return {quote:assignments&&form.value==='simple'?model.customerQuoteForms(source,assignments).simple:source};
+    const source=selectedQuote();
+    const quote=customerQuote(source);
+    if(!geometry.checked)return {quote};
+    const rows=root.OtCalcPacket.customerGeometry(o,source,{draft:version.value==='draft',measure:ctx.measure,sills:ctx.sills});
+    if(!rows.length)status.textContent='Для выбранной версии КП нет размеров и эскизов. PDF сформирован без приложения.';
+    return {quote,customerGeometry:rows};
    }
    const order=current(), header={project:o.name,version:'просчёт'};
    if(i===1){
@@ -1548,9 +1571,11 @@ function open(ctx,initial){
   }
   function selectDocument(){
    clear();form.value='extended';formLabel.hidden=documentType.value!=='0'||!currentForms();
+   copy.disabled=copy.hidden=documentType.value!=='0';
+   copy.style.display=copy.hidden?'none':'';copyStatus.textContent='';
+   geometry.disabled=documentType.value!=='0';geometryLabel.hidden=geometry.disabled;
+   geometryLabel.style.display=geometry.disabled?'none':'';
   }
-  version.onchange=documentType.onchange=selectDocument;form.onchange=clear;
-  selectDocument();
   const renderPdf=()=>{
    const i=Number(documentType.value);
    return shared.renderDocumentPages(payload(i),i);
@@ -1579,6 +1604,15 @@ function open(ctx,initial){
    a.download=(labels[i]+' — '+o.name).replace(/[\\/:*?"<>|]/g,'_')+'.pdf';
    d.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
   });
+  const copy=button('Копировать клиентское КП',async()=>{
+   if(documentType.value!=='0')return;
+   try{await navigator.clipboard.writeText(model.customerQuoteText(customerQuote(),shared));copyStatus.textContent='КП скопировано';}
+   catch(e){copyStatus.textContent='Не удалось скопировать КП. '+e.message;}
+  });
+  const copyStatus=el('p','',body);copyStatus.setAttribute('role','status');
+  version.onchange=documentType.onchange=selectDocument;form.onchange=()=>{clear();copyStatus.textContent='';};
+  geometry.onchange=()=>{clear();status.textContent='';};
+  selectDocument();
   body.append(screen);
  }
  d.onclose=()=>{

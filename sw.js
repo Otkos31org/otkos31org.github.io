@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.39.0-99c79ac9dfc4c099';
+const CACHE='otkos31-test-v127-preview31.39.0-d60859082e2ea6da';
 const ASSETS=[
  [
   "./",
-  "sha256-leSDSMFX5g/J9i5Fw7G0ehbu6gWgy8lBFd4Sj6sodas="
+  "sha256-R0uvm+53gJaohp3XoPMezG9E1+ikSEOGuv6OxAFLC2I="
  ],
  [
   "icon-512.png",
@@ -54,7 +54,7 @@ const ASSETS=[
  ],
  [
   "cutting-journal.js",
-  "sha256-c0p97HDtryRkoKW1sNoiRMz0KgBuFMtxprxyVBI4Sag="
+  "sha256-tfFpBzF9ghDU/TlFzUIEa6PAtT6D9tQqTbCFFE/sjRg="
  ],
  [
   "object-stock.js",
@@ -70,7 +70,7 @@ const ASSETS=[
  ],
  [
   "brigade-stage.js",
-  "sha256-hJSHdE14zjp6qnsrZOdLzZIjlOIHPZmph5aQgUsVaCQ="
+  "sha256-uTRRr1QHuinzPQG617UcWXvkfptPWkG1RhTb3ppFW2g="
  ],
  [
   "material-usage-plan.js",
@@ -82,7 +82,7 @@ const ASSETS=[
  ],
  [
   "cutting-stock.js",
-  "sha256-iwZtjqi/cnFbQca+FY/JSZMwkZJrood/jBwwmFKfVrM="
+  "sha256-LfHZoawLLSAjkBwyN2wfWvaLrRs/ctNKnUa6uqrJF0M="
  ],
  [
   "cutting-engine.js",
@@ -130,19 +130,19 @@ const ASSETS=[
  ],
  [
   "order-planning-shared.js",
-  "sha256-+OHPxcV5PT7XMsCKARKNuT/MfM77Qd/2YzOC4vXRLRc="
+  "sha256-GXfq+Th52zf1Lp57DT834C02vIlKwxh0dgDjBMC3p/c="
  ],
  [
   "order-planning.js",
-  "sha256-Mr/ex0ciwYQxSfolz9mpopUdZF2LroyaPych2+kD2tk="
+  "sha256-8ClhKe49j1sQlzx0W17r9lZ2kpoDXvciSSKzrvHdT1c="
  ],
  [
   "order-planning-ui.js",
-  "sha256-FrOE0CPKqX9YoNmQ85ImiLH0wjNnBlZOdbWkU38ANSA="
+  "sha256-C+T95KjPSDhfRvPFboHsT3NYNKWpbhZsQUjDvrByIlo="
  ],
  [
   "calculation-packet.js",
-  "sha256-IQAkBAU/H4XIxF0ZDFoNaOUGnT0lY863azUpKhjIMU4="
+  "sha256-Fp4dhNRnxC3Cu64bdYqef3yBAeC0EKMLM72Vc29XK7U="
  ],
  [
   "calculation-editor.js",
@@ -150,7 +150,7 @@ const ASSETS=[
  ],
  [
   "calculation-card.js",
-  "sha256-YVCNQ3ao3K7XSA/UpUwGYy7BE8lb7IZGwoLjdhB1ZqE="
+  "sha256-BqMgcTXBfmV38/IKzj3dS8ustaYeGJmnG60BVAbJ46w="
  ],
  [
   "order-photos.js",
@@ -162,7 +162,7 @@ const ASSETS=[
  ],
  [
   "full-review-import.js",
-  "sha256-Vp6cfVvmyYOqSV+LqPW1ZTNPKyG7aSUYgF8HCrx2uJ0="
+  "sha256-P/A0gdyUHO8yDf0DbGCfPacwyOu2xboHmwrKTyULdR0="
  ],
  [
   "cost-compare.js",
@@ -267,7 +267,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  }
 })()));
 self.addEventListener('message',e=>{
- if(e.data==='OT_QUERY_DATA_SCHEMA')e.ports[0]?.postMessage({schema:7});
+ if(e.data==='OT_QUERY_DATA_SCHEMA')e.ports[0]?.postMessage({schema:10});
  if(e.data==='ACTIVATE_UPDATE')e.waitUntil(self.skipWaiting());
 });
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
