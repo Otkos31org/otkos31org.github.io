@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.39.0-2cf8df30c89d90b8';
+const CACHE='otkos31-test-v127-preview31.40.0-dc74d67739a876c6';
 const ASSETS=[
  [
   "./",
-  "sha256-LymbjGG8Go75A5cn1PmU9xSVlW9y1X89nc+VK2KuZqI="
+  "sha256-mCZdO9bIFgrLsqOkRqOVzpWF3RxxgVUs1Bfw9XUQjRs="
  ],
  [
   "icon-512.png",
@@ -42,11 +42,11 @@ const ASSETS=[
  ],
  [
   "cutting-confirmation.js",
-  "sha256-/Tu6G746XaL+LqIdVEipg6O9P7dFUlxAM1b5kaWAE7U="
+  "sha256-1+F2FjimLTHnTPm9i3ChstrSdkjeR2dIXKmxaWICE1c="
  ],
  [
   "cutting-posting.js",
-  "sha256-KMi9F/XtS24XeqNXJpOFDiB/wok+b85NEZKs8FEmoyI="
+  "sha256-QwNxp3IF91KSXFswpHhuvU1cm0uF7gPnHZNG3nzUOmg="
  ],
  [
   "prepared-stock.js",
@@ -54,7 +54,7 @@ const ASSETS=[
  ],
  [
   "cutting-journal.js",
-  "sha256-tfFpBzF9ghDU/TlFzUIEa6PAtT6D9tQqTbCFFE/sjRg="
+  "sha256-gfaYX2LBq7cPM+N//GnRoGQxcaLIbbJCJCDIBaGXcbY="
  ],
  [
   "object-stock.js",
@@ -86,11 +86,11 @@ const ASSETS=[
  ],
  [
   "cutting-engine.js",
-  "sha256-nZbXjiEOnAphV32f15RRyYC3/slPy3XarRoTgTzwRyw="
+  "sha256-mMGhtaptGdgWyxaV2Qk+I8STaiNyFpwvp1QNDML4R34="
  ],
  [
   "cutting-map.js",
-  "sha256-snfluNuGggKXqS17R4+L/Ixlj2FEd+ayIEoEuh5uQpE="
+  "sha256-nSWbOpv6U33BagR6Yk6XbQ1WfFIY7rGfvp4SnlYjX4A="
  ],
  [
   "cutting-remnant-shape.js",
@@ -134,23 +134,23 @@ const ASSETS=[
  ],
  [
   "order-planning.js",
-  "sha256-8ClhKe49j1sQlzx0W17r9lZ2kpoDXvciSSKzrvHdT1c="
+  "sha256-RFHnl/170ohG9fRPqR6GGRfIGG2cJaY1pbD3egXV8tw="
  ],
  [
   "order-planning-ui.js",
-  "sha256-uv1vhWAD+z6C9jFaWtaJ7VFvg6TdsS2MB4Hk5+HJFSM="
+  "sha256-VVL2GXyDlwL4ZaqNlY+cb7ma7t3CnmNCJMidr15z4eA="
  ],
  [
   "calculation-packet.js",
-  "sha256-Fp4dhNRnxC3Cu64bdYqef3yBAeC0EKMLM72Vc29XK7U="
+  "sha256-F/OPq+oML0x/6xhO5dYxzw8gwJBw28ff32Fok76sFQo="
  ],
  [
   "calculation-editor.js",
-  "sha256-g4q2kgSn4+cFJK7Zjhj9YZT12QklqYo+W/AopQSHBiM="
+  "sha256-uDbMx8TkZdqw+6Wv4P/dXEMA8o+LOkfrXxjMDXpdV5E="
  ],
  [
   "calculation-card.js",
-  "sha256-uYWwnqFfHAwmAsTnmiXEUc8mqRfdqCZ6JJamMmBWRzw="
+  "sha256-udJ/bZaG78wW9af8/HB1RcnFAiCRwWOnUlYp/nY6zBs="
  ],
  [
   "order-photos.js",
@@ -162,7 +162,7 @@ const ASSETS=[
  ],
  [
   "full-review-import.js",
-  "sha256-P/A0gdyUHO8yDf0DbGCfPacwyOu2xboHmwrKTyULdR0="
+  "sha256-SYW4uuYSeB+EWjyvGjTDqXBStLUR+WEnyaDeSVVMVkg="
  ],
  [
   "cost-compare.js",

@@ -16,12 +16,10 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
   return el(line,'strong','—');
  };
  const route=(parent,text,key)=>{
-  const b=el(parent,'button',text,'cc-link');b.type='button';b.dataset.ocRoute=key;
+  const b=el(parent,'button',text,'cc-link');b.type='button';b.dataset.ocRoute=key;return b;
  };
  const work=structuredClone(order);
- if(!work.quoteDraftsV1&&offer?.rows?.length&&['simple','extended'].includes(offer.mode)){
-  work.quoteDraftsV1={mode:offer.mode,vat:offer.vat,fee:offer.fee,simple:[],extended:[],[offer.mode]:structuredClone(offer.rows)};
- }
+ if(!work.quoteDraftsV1&&offer)work.quoteDraftsV1=model.quoteDraftFromVersion(offer);
  const draft=work.quoteDraftsV1;
  const editable=!order.archived&&!['Закрыто','Закрыт','Отказ','Отказан','Отказанные'].includes(order.status);
  const sale=draft?.[draft.mode];
@@ -39,10 +37,17 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
  const incompleteCost=fullReview?.summary?.stockCostCents===null;
  const top=el(host,'section',null,'cc-head');
  top.setAttribute('aria-label','Сводка расчёта');
+ const basis=el(top,'small',null,'cc-basis');
+ basis.dataset.calcBasis='';
  const stats=el(top,'div',null,'vc-stats');
- const [earn,margin]=['Прибыль до налогов','Маржинальность'].map((name,i)=>{
+ const [earn,margin]=['Прибыль до налога на прибыль','Маржинальность'].map((name,i)=>{
   const cell=el(stats,'div');el(cell,'small',name);
   const value=el(cell,'b');value.dataset.cc=i?'margin':'profit';return value;
+ });
+ const perUnit=el(top,'div',null,'vc-stats cc-unit-values');
+ const rates=['За оплачиваемый п.м.','За окно в КП'].map((name,i)=>{
+  const cell=el(perUnit,'div');el(cell,'small',name);
+  const value=el(cell,'strong','—');value.dataset.cc=i?'perWindow':'perMetre';return value;
  });
  const bar=el(top,'div',null,'cc-bar');
  bar.setAttribute('role','img');
@@ -178,7 +183,8 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
  const quoteActions=el(quote.body,'details',null,'cc-options');
  quoteActions.dataset.quoteActions='';
  el(quoteActions,'summary','Действия с КП');
- route(quoteActions,'Версии и условия КП','kp');
+ const editQuote=route(quoteActions,'Состав, условия и версии КП','kp');
+ if(editable)editQuote.dataset.editList='quote';
  const quoteCopy=hasDraft||offer?copy(quoteActions,'Копировать КП',()=>{if(!quoteText)throw Error();return quoteText;}):null;
  const calcCopy=copy(analysis.body,'Копировать полный расчёт',()=>{
   if(!quoteText||!report.textContent)throw Error();
@@ -213,16 +219,14 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
    for(const f of fields)if(f.row===row){f.target=raw;f.key=normal?.costKey;}
   }
  }
- const indicators=['Объём КП, п.м.','По замерам с подоконниками, п.м.','Цена за п.м. КП','Затраты на п.м. замера','Маржа','Прибыль по сохранённому КП','Разница по прибыли'].map(l=>metric(analysis.body,l));
+ const indicators=['Оплачиваемый объём КП, п.м.','По замерам с подоконниками, п.м.','Цена за п.м. КП','Затраты на п.м. замера','Маржа','План по '+version+' при сохранённых затратах','Отклонение от плана'].map(l=>metric(analysis.body,l));
  const saved=offer&&source?model.savedQuoteFinance(order,offer,source.total):null;
  el(docs.body,'p','Несохранённые правки в документы не попадают.');
- route(docs.body,'Выбрать документы и PDF','docs');
+ route(docs.body,'Открыть PDF и комплект документов','docs');
  const report=el(analysis.body,'div',null,'cc-report');
  const prior=window.OtCalcPacket.previous(order,hasDraft?offer:order.quoteVersionsV1?.at(-2));
  let physical=spec;
  try{physical=packet.measure();}catch{}
- const packetBody=el(docs.body,'div');
- window.OtCalcPacket.mount(packetBody,order,packet);
  function summary(q,r,by,source){
   const money=n=>Number.isFinite(n)?n.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽':'—';
   const f=r.result;
@@ -273,7 +277,7 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
   for(const {input,row,target,col,name,key} of fields){
    const str=input.value.trim().replace(',','.');
    const v=/^(?:\d+\.?\d*|\.\d+)$/.test(str)?Number(str):NaN;
-   const valid=Number.isFinite(v)&&v>=0&&(col!==2||v>0||!!key)&&Number.isSafeInteger(Math.round(v*1000));
+   const valid=Number.isFinite(v)&&v>=0&&(col!==2||v>0||!!key||(target&&Number(input.defaultValue)===0))&&Number.isSafeInteger(Math.round(v*1000));
    input.setAttribute('aria-invalid',String(!valid));
    if(!valid)error=error||'Проверьте '+(col===2?'количество':'цену')+' — '+name;
    row[col]=v;
@@ -288,7 +292,7 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
     }
    }
   }
-  for(const n of [amount,...totals,...indicators,...Object.values(panels).map(p=>p.value)])n.textContent='—';
+  for(const n of [amount,...totals,...rates,...indicators,...Object.values(panels).map(p=>p.value)])n.textContent='—';
   bar.hidden=true;
   for(const n of [earn,margin])n.className='';
   costBasis.textContent='С комиссиями';
@@ -300,11 +304,13 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
   warning.textContent='';
   quoteVolume.textContent='';
   currentSource.textContent=draftActive?'Черновик КП':offer?'Утверждённое '+version:'Без КП';
+  basis.textContent=(draftActive?'Черновик КП':offer?'План по '+version:'Нет КП')+
+   (changed.length?' · есть несохранённые правки':incompleteCost?' · известные затраты':' · плановые затраты');
   if(quoteCopy)quoteCopy.disabled=true;
   const preview={draft:draftActive,source:currentSource.textContent,incomplete:incompleteCost,dirty:!!changed.length,
    revenue:null,cost:null,planned:null,profit:null,margin:null};
   report.replaceChildren();calcCopy.disabled=true;
-  for(const b of host.querySelectorAll('[data-edit-list],[data-packet]'))b.disabled=!!changed.length;
+  for(const b of host.querySelectorAll('[data-edit-list]'))b.disabled=!!changed.length;
   gate();
   try{
    for(const {sum,row} of lineSums){
@@ -318,6 +324,10 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
    const cost=current?current.total/100:null;
    const result=q?model.savedQuoteFinance(work,q,current?.total??null):null;
    const income=q?.total,profit=result?.profit;
+   // Only commercial quantities can define a selling price per unit.
+   const paid=q?model.quotePricingVolume(q,q.pricingVolumeV1,q.customerFormV1):{};
+   rates[0].textContent=paid.metres?rub(income/paid.metres):'—';
+   rates[1].textContent=paid.openings?rub(income/paid.openings):'—';
    const details=window.OtCalcPacket.live(report,{q,source:current,spec:physical,sills,facts:packet.facts,prior,planOrder:work,example:order.id==='calc-ui-r04'&&order.testFixtureR04V1===true});
    const linear=q?.rows?.filter(r=>/^(м|пм|мп|погм|погонныйметр)$/.test(r[1].toLowerCase().replace(/[\s./-]/g,''))).reduce((n,r)=>n+r[2],0);
    amount.textContent=rub(income);
@@ -330,8 +340,10 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
    if(!q||cost===null)warning.textContent=!q&&cost===null?'Нужны КП и смета.':!q?'Без КП прибыль и комиссии не рассчитаны.':'Без сметы прибыль не рассчитана.';
    Object.assign(preview,{revenue:income??null,cost,planned:details.full??null,profit:profit??null,margin:result?.margin??null});
    const delta=saved?.profit!=null&&profit!=null?Math.round((profit-saved.profit)*100)/100:null;
-   [linear?num(linear):'—',measured?num(measured):'—',linear?rub(income/linear):'—',measured&&cost!=null?rub(cost/measured):'—',pct(result?.margin),rub(saved?.profit),rub(delta)].forEach((v,i)=>indicators[i].textContent=v);
-   if(offer&&hasDraft)comparison.textContent=version+' · '+rub(offer.total)+'  /  Разница '+rub(Math.round((income-offer.total)*100)/100);
+   for(const node of indicators.slice(-2))node.parentElement.hidden=!offer||(!draftActive&&!changed.length);
+   [paid.metres?num(paid.metres):'—',measured?num(measured):'—',paid.metres?rub(income/paid.metres):'—',measured&&cost!=null?rub(cost/measured):'—',pct(result?.margin),rub(saved?.profit),rub(delta)].forEach((v,i)=>indicators[i].textContent=v);
+   if(offer&&draftActive)comparison.textContent='Цена по '+version+' · '+rub(offer.total)+
+    '. Разница в цене · '+rub(Math.round((income-offer.total)*100)/100)+'.';
    changes={};
    if(changed.some(f=>f.kind==='quote'))changes.quoteDraftsV1=work.quoteDraftsV1;
    if(changed.some(f=>f.target))changes.importedCostsV1=work.importedCostsV1;
@@ -347,10 +359,9 @@ window.otCalculationCard=function(host,{order,offer,spec,sills,sourceFor,variant
   onSummary?.(preview);
  }
  if(editable){
-  for(const [container,kind,label] of [[quoteActions,'quote','Состав позиций КП'],[materials.body,'materials','Редактировать материалы']]){
-   const b=el(container,'button',label,'cc-link');b.type='button';b.dataset.editList=kind;
-   b.onclick=()=>window.otCalculationEditor({order,kind,variant,draft,source,sourceFor,save,packet});
-  }
+  const b=el(materials.body,'button','Состав материалов','cc-link');
+  b.type='button';b.dataset.editList='materials';
+  b.onclick=()=>window.otCalculationEditor({order,variant,source,sourceFor,save,packet});
  }
  for(const f of fields){f.input.defaultValue=f.input.value;f.input.addEventListener('input',refresh);}
  apply.onclick=()=>{
