@@ -71,6 +71,8 @@ function specification(rows,parts,norms){
    id:(i+1)+'-'+(n+1),label:p.windowId+' · '+p.side+(p.segment?' · '+p.segment:''),
    finish:p.finish,rotate:!['arch','halfarch'].includes(p.geometry)&&p.fixed!==true,
    w:panel.length,h:panel.depth,profileLength,orderId:p.orderId,
+   ...(p.openingNos?.[n]!=null?{opening:{openingNo:p.openingNos[n],copy:p.copyNos?.[n]??n+1,
+    windowId:p.windowId,partId:p.partId,side:p.side,segment:p.segment,length:panel.length,depth:panel.depth}}:{}),
   });
  }
  const {metres,openings}=measurementVolume({rows,parts});
@@ -127,7 +129,7 @@ function compare(input,saved,shared=root.OtOrderShared){
   const panel=row(panelKey,format.material,'лист',result.sheets.length,price,'Материалы',f.sale);
   const costs=[panel,...common];
   const source=new Map(spec.items.map(p=>[p.id,p]));
-  const sheets=result.sheets.map(sheet=>({...sheet,width:f.length,height:f.width,parts:sheet.parts.map(p=>{const original=source.get(p.id);if(!original)throw Error('Не найдена исходная деталь');return {...p,orderId:original.orderId,label:original.label,finish:original.finish};})}));
+  const sheets=result.sheets.map(sheet=>({...sheet,width:f.length,height:f.width,parts:sheet.parts.map(p=>{const original=source.get(p.id);if(!original)throw Error('Не найдена исходная деталь');return {...p,orderId:original.orderId,label:original.label,finish:original.finish,...original.opening};})}));
   return {index,format,title,sheets,modes:result.modes,largest,panel:panel.amount,costs,total:sumCents(costs)};
  });
  return {...spec,config,variants,bars};
@@ -984,6 +986,6 @@ function adjustmentPreview(lines,rules){
  }
  return {rows,history,totals:Object.fromEntries(domains.map(d=>[d,{before:sumCents(rows.filter(x=>x.domain===d).map(x=>({amount:x.original}))),after:sumCents(rows.filter(x=>x.domain===d))}]))};
 }
-root.OtOrderPlanning={validatePaidWorks,validateSills,validateNormalizedSills,adjustmentPreview,commercialScenario,jointQuote,allocateOverheads,allocateOverhead,allocateCommonCosts,consolidateProjects,terms,windowCutPlanning,panelDimensions,measurementVolume,compare,measuredCostPlan,applyMeasuredCostOverrides,isInternalMeterWork,materialsOverview,materialsDraft,quote,quoteDraftFromVersion,customerQuoteForms,finance,previewChatOrders,importedOrderFinance,draftQuote,orderQuote,savedQuoteFinance,quotePricingVolume,proposedQuotePrice,quoteAtPrice,productionFinance,productionCostSource,calculationCostGroups};
+root.OtOrderPlanning={validatePaidWorks,validateSills,validateNormalizedSills,adjustmentPreview,commercialScenario,jointQuote,allocateOverheads,allocateOverhead,allocateCommonCosts,consolidateProjects,terms,windowCutPlanning,panelDimensions,measurementVolume,specification,compare,measuredCostPlan,applyMeasuredCostOverrides,isInternalMeterWork,materialsOverview,materialsDraft,quote,quoteDraftFromVersion,customerQuoteForms,finance,previewChatOrders,importedOrderFinance,draftQuote,orderQuote,savedQuoteFinance,quotePricingVolume,proposedQuotePrice,quoteAtPrice,productionFinance,productionCostSource,calculationCostGroups};
 Object.assign(root.OtOrderPlanning,{importedCanSetMaterial,importedMetreWork,costMeasurementGroups,linkedImportedCosts,quotePricePreview,savedPricingPreview,manualMaterialsPreview,customerQuoteText,customerPaymentTerms,customerConditionFields,customerConditions,customerConditionLines});
 })(globalThis);

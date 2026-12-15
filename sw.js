@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.41.0-f930a22b5a1b810b';
+const CACHE='otkos31-test-v127-preview31.41.0-9832f7bd289d185a';
 const ASSETS=[
  [
   "./",
-  "sha256-Wefy0yGgVpt1YdIhkYj1Euu77bpewfVmD2XCToxYf3Q="
+  "sha256-twHDpst90VgxcR7eAZMSeVwNHsSOPrUzlWrf+L1NF80="
  ],
  [
   "icon-512.png",
@@ -54,7 +54,7 @@ const ASSETS=[
  ],
  [
   "cutting-journal.js",
-  "sha256-gfaYX2LBq7cPM+N//GnRoGQxcaLIbbJCJCDIBaGXcbY="
+  "sha256-UJSUL+sWrzL4XdkQhf61n5UqYzAIMk/l+tF3WfZuuB0="
  ],
  [
   "object-stock.js",
@@ -86,11 +86,11 @@ const ASSETS=[
  ],
  [
   "cutting-engine.js",
-  "sha256-mMGhtaptGdgWyxaV2Qk+I8STaiNyFpwvp1QNDML4R34="
+  "sha256-0scUw01lrrmd7k1oMhlEQ9ZtU+PD67XcffwgY7UvI6w="
  ],
  [
   "cutting-map.js",
-  "sha256-6RFdtthBo55p1MZVH5RtOJYNgsjfLycHQnhCDd4QYkw="
+  "sha256-WHpdHnN5SLDZ+CGbPKDdmJh6OBKCeLILiCz9n1PM9Zk="
  ],
  [
   "cutting-remnant-shape.js",
@@ -122,7 +122,7 @@ const ASSETS=[
  ],
  [
   "opening-kit.js",
-  "sha256-PSoY0WuxdwtrKsYAhSpv8PWbtmu5MElDUPpk4GYtEr0="
+  "sha256-ZI2JonXQdjFGzmD/8iDJexud5PyCvxQ0E78FTz1fekQ="
  ],
  [
   "opening-kit-ui.js",
@@ -142,7 +142,7 @@ const ASSETS=[
  ],
  [
   "order-planning.js",
-  "sha256-RFHnl/170ohG9fRPqR6GGRfIGG2cJaY1pbD3egXV8tw="
+  "sha256-iC0yHN7esmGO5lN19VNDJ67dsLef9VcV2j3HnavDPhg="
  ],
  [
   "order-planning-ui.js",
@@ -178,7 +178,7 @@ const ASSETS=[
  ],
  [
   "full-review-import.js",
-  "sha256-id9VM+xHgTC1I7UHaaNT/N2In8H0a9HDnqF/n5krnFA="
+  "sha256-JyJWbZ5DFrR968USfdxGmVYSrslXf4h6b8TiFsWzXg8="
  ],
  [
   "cost-compare.js",
@@ -186,7 +186,7 @@ const ASSETS=[
  ],
  [
   "order-finance-breakdown.js",
-  "sha256-c/CSX3LRjXvyxtKsyD26+4YACzRxCaKPngISaIMkF2s="
+  "sha256-9kOxe2bZ6KEWnFOAJqEAHhLTUVl6mi2GtnQ9w2t7KPI="
  ],
  [
   "ua-measurements.js",
