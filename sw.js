@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.40.0-dc74d67739a876c6';
+const CACHE='otkos31-test-v127-preview31.41.0-f930a22b5a1b810b';
 const ASSETS=[
  [
   "./",
-  "sha256-mCZdO9bIFgrLsqOkRqOVzpWF3RxxgVUs1Bfw9XUQjRs="
+  "sha256-Wefy0yGgVpt1YdIhkYj1Euu77bpewfVmD2XCToxYf3Q="
  ],
  [
   "icon-512.png",
@@ -34,7 +34,7 @@ const ASSETS=[
  ],
  [
   "measure-model.js",
-  "sha256-lAKCPkxDptKzAn0QrmIZmmt+RNiMMXXgZ0II7fp4Aas="
+  "sha256-CKuCRakm50qiRMtMvcTU9osDqqjGODpbqHncwSP8Y4Y="
  ],
  [
   "cutting-material-cost.js",
@@ -90,7 +90,7 @@ const ASSETS=[
  ],
  [
   "cutting-map.js",
-  "sha256-nSWbOpv6U33BagR6Yk6XbQ1WfFIY7rGfvp4SnlYjX4A="
+  "sha256-6RFdtthBo55p1MZVH5RtOJYNgsjfLycHQnhCDd4QYkw="
  ],
  [
   "cutting-remnant-shape.js",
@@ -106,7 +106,7 @@ const ASSETS=[
  ],
  [
   "measure-contour-editor.js",
-  "sha256-i+5cgcM/j1sYHkNGOChA83xKW10J2mX5H/Q6RqTFyfU="
+  "sha256-eIBCdTb9mIBwL7CcvPIgUqJHlqIkq88UbhoGRu0qAtg="
  ],
  [
   "measure-segment-editor.js",
@@ -114,11 +114,19 @@ const ASSETS=[
  ],
  [
   "project-window-types.js",
-  "sha256-mSay6KRf1vKXjdpmTgy3BUbN62sHWxXdHh82zSUh0gk="
+  "sha256-U1jIdVMUFwCcYQL+cxO5R4/GAMHBSsLgeH4npHdRlmg="
  ],
  [
   "project-window-types-ui.js",
-  "sha256-yTf4dKY8FXDJPqgBjR3drvU2GhqnpLmQ/21WihimQu8="
+  "sha256-3KvsMhateBUGvET/e6jPdczrdU9tmB32vF82C9W59EA="
+ ],
+ [
+  "opening-kit.js",
+  "sha256-PSoY0WuxdwtrKsYAhSpv8PWbtmu5MElDUPpk4GYtEr0="
+ ],
+ [
+  "opening-kit-ui.js",
+  "sha256-wPeHJW8s09LYWFnTZO9uFuBuX+iyUosSq3DGRH3hYiU="
  ],
  [
   "work-analytics.js",
@@ -142,7 +150,15 @@ const ASSETS=[
  ],
  [
   "calculation-packet.js",
-  "sha256-F/OPq+oML0x/6xhO5dYxzw8gwJBw28ff32Fok76sFQo="
+  "sha256-v6dhUxtqnhmhNnzlifgmzVVKXLVqzAcdKdSDreX//GA="
+ ],
+ [
+  "window-sketch-document.js",
+  "sha256-BPGNfPmieD4EkxnqBlrQg7KkW7Pfdt0c/B1zLbB1Ln4="
+ ],
+ [
+  "window-sketch-bridge.js",
+  "sha256-EjjbYXL73BD4YW7sQPGmqGi44QJGbk+bRwo6pqscAj4="
  ],
  [
   "calculation-editor.js",
@@ -154,7 +170,7 @@ const ASSETS=[
  ],
  [
   "order-photos.js",
-  "sha256-pFgWBPsud6xD4RiutcvYzqQsFx5hs3vuzEH/vDlLmy8="
+  "sha256-XVJnG6MrNI3XM0KhGyatwfhc+kd3vkDfR8GJJaTp6bs="
  ],
  [
   "multi-ai-exchange.js",
@@ -162,7 +178,7 @@ const ASSETS=[
  ],
  [
   "full-review-import.js",
-  "sha256-SYW4uuYSeB+EWjyvGjTDqXBStLUR+WEnyaDeSVVMVkg="
+  "sha256-id9VM+xHgTC1I7UHaaNT/N2In8H0a9HDnqF/n5krnFA="
  ],
  [
   "cost-compare.js",

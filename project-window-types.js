@@ -93,6 +93,7 @@ function hasWindowVariants(database){
 }
 function validateWindowVariants(database){
  for(const owner of database.orders){
+  if(owner.openingKitV1!==undefined)(globalThis.OtOpeningKit||require('./opening-kit.js')).validate(database,owner);
   if(owner.cuttingSettings)windowConfiguration(owner.cuttingSettings);
   if(!Array.isArray(owner.windowAllocations)||!owner.windowAllocations.some(a=>a&&(Object.hasOwn(a,'variantsV1')||Object.hasOwn(a,'variantFinishesV1'))))continue;
   const c=projectWindowCatalog(database,owner.id);
@@ -169,6 +170,12 @@ function updateProjectWindowDefaults(database,projectId,change){
 }
 
 function projectMeasurementRows(database,projectId){
+ const rows=projectBaseMeasurementRows(database,projectId);
+ const kit=database.orders.find(o=>String(o.id)===String(projectId))?.openingKitV1;
+ if(!kit)return rows;
+ return (globalThis.OtOpeningKit||require('./opening-kit.js')).project(rows,kit);
+}
+function projectBaseMeasurementRows(database,projectId,bindings){
  const id=String(projectId);
  const catalog=projectWindowCatalog(database,id);
  summarizeWindowTypes(database.orders,catalog.rootId,catalog.types,catalog.allocations);
@@ -184,13 +191,17 @@ function projectMeasurementRows(database,projectId){
   defaults??=projectWindowDefaults(database,id);
   const geometry=applyWindowConfiguration(type.geometry,defaults),variants=windowAllocationVariants(allocation);
   const base=allocation.quantity-variants.reduce((sum,v)=>sum+v.quantity,0);
-  if(base)rows.push({...geometry,id:type.id,name:type.name,count:base});
+  if(base){
+   rows.push({...geometry,id:type.id,name:type.name,count:base});
+   bindings?.set(JSON.stringify([String(type.id),null]),rows.at(-1));
+  }
   for(const v of variants){
    const effective=applyWindowConfiguration({...geometry,...windowVariantOverrides(v)},geometry);
    let rowId=JSON.stringify(['window-variant',String(type.id),v.id]);
    while(occupied.has(rowId))rowId+=':';
    occupied.add(rowId);
    rows.push({...effective,id:rowId,name:type.name+' · '+v.name,count:v.quantity});
+   bindings?.set(JSON.stringify([String(type.id),v.id]),rows.at(-1));
   }
  }
  return rows;
@@ -203,6 +214,7 @@ function projectWindowSpecification(rows,measurement,expand){
   return measurement.specification(row,expand).map(part=>({...part,
    windowId:row.name||('Окно '+(i+1)),material:'white',
    finish:row.cuttingMaterial==='laminated'?'laminated':'white',
+   ...(row.copyNos?{copyNos:row.copyNos}:{}),...(row.filmLG?{filmLG:row.filmLG}:{}),
    ...(planning?{cutPlanningV1:planning}:{}),
   }));
  });
@@ -281,13 +293,47 @@ function mergeMeasuredWindowType(database,projectId,row,typeId){
 
 // A partial transfer selects a group explicitly. Moving the entire allocation
 // without a group moves every variant. Only the inherited defaults follow the destination.
-function transferProjectWindowAllocation(database,fromId,toId,typeId,quantity,variantId){
+function windowTransferRows(database,projectId,typeId){
+ const bindings=new Map();
+ projectBaseMeasurementRows(database,projectId,bindings);
+ const rows=new Map();
+ for(const [key,row] of bindings){
+  const [type,variant]=JSON.parse(key);
+  if(type===String(typeId))rows.set(variant,row);
+ }
+ return rows;
+}
+// A type-only allocation has no reliable link to completed metres or issued pieces.
+// Do not guess which windows the historical facts belong to. Payment alone is
+// independent of execution and must not block an otherwise safe draft transfer.
+function assertWindowTransferHistory(database,byId,from,to){
+ const scope=new Set();
+ for(const start of [from,to]){
+  for(let id=start;id!=null&&!scope.has(id);){
+   scope.add(id);
+   const parent=byId.get(id)?.parent;
+   id=parent==null?null:String(parent);
+  }
+ }
+ const protectedPlan=Array.from(scope,id=>byId.get(id)).some(o=>o&&(
+  ['Выполнено','Закрыто'].includes(o.status)||o.fullReviewV1||o.reviewStockLinksV1?.length||
+  o.jointEstimateV1?.status==='confirmed'||o.jointEstimateV1?.postedAt||o.jointEstimateV1?.consumablesPostedAt));
+ const historicalFact=(database.journal??[]).some(t=>t.done===true&&
+  (scope.has(String(t.orderId))||scope.has(String(t.preparedOrderId)))&&
+  (['accrual','stockOut','executionReversal','orderAdjustment'].includes(t.kind)||
+   t.kind==='salaryPlan'&&t.stageId!=null&&t.stageId!==''||t.cutMovement));
+ if(protectedPlan||historicalFact)
+  throw Error('Перенос отменён: есть проведённый факт или подтверждённый раскрой. Нельзя определить исполненные окна по общему объёму. Создайте новый тип в принимающем подпроекте для дополнительного объёма.');
+}
+function transferProjectWindowAllocation(database,fromId,toId,typeId,quantity,variantId,openingIds){
  const from=String(fromId),to=String(toId),type=String(typeId);
  if(from===to||!Number.isSafeInteger(quantity)||quantity<1)throw Error('Некорректный перенос');
  const c=projectWindowCatalog(database,from),target=projectWindowCatalog(database,to);
  if(c.rootId!==target.rootId)throw Error('Разные каталоги проектов');
  const byId=new Map(database.orders.map(o=>[String(o.id),o]));
  if([from,to,c.rootId].some(id=>byId.get(id)?.archived))throw Error('Архивный проект');
+ assertWindowTransferHistory(database,byId,from,to);
+ if(openingIds!==undefined&&!Array.isArray(openingIds))throw Error('Проверьте список выбранных проёмов.');
  summarizeWindowTypes(database.orders,c.rootId,c.types,c.allocations);
  const get=id=>c.allocations.find(a=>String(a.projectId)===id&&String(a.typeId)===type);
  const fromAllocation=get(from),toAllocation=get(to);
@@ -304,17 +350,19 @@ function transferProjectWindowAllocation(database,fromId,toId,typeId,quantity,va
   if(n)incoming.push({...v,quantity:n});
   if(n<v.quantity)left.push({...v,quantity:v.quantity-n});
  }
- const targetVariants=windowAllocationVariants(toAllocation);
+ const targetVariants=windowAllocationVariants(toAllocation),destinationGroups=new Map([[null,null]]);
  for(const v of incoming){
   const matching=x=>x.name===v.name&&JSON.stringify(windowVariantOverrides(x))===JSON.stringify(windowVariantOverrides(v));
   const existing=targetVariants.findIndex(x=>x.id===v.id);
   if(existing>=0&&matching(targetVariants[existing])){
    targetVariants[existing]={...v,quantity:v.quantity+targetVariants[existing].quantity};
+   destinationGroups.set(v.id,v.id);
   }else{
    // The two halves may have been edited independently. Do not silently overwrite either.
    let id=v.id;
    for(let suffix=2;targetVariants.some(x=>x.id===id);suffix++)id=v.id+'~'+suffix;
    targetVariants.push({...v,id});
+   destinationGroups.set(v.id,id);
   }
  }
  const withVariants=(allocation,projectId,quantity,values)=>withWindowVariants({...allocation,projectId,typeId:type,quantity},values);
@@ -322,7 +370,19 @@ function transferProjectWindowAllocation(database,fromId,toId,typeId,quantity,va
  if(source>quantity)next.push(withVariants(fromAllocation,from,source-quantity,left));
  next.push(withVariants(toAllocation,to,destination+quantity,targetVariants));
  summarizeWindowTypes(database.orders,c.rootId,c.types,next);
- return {...database,orders:database.orders.map(o=>String(o.id)===c.rootId?{...o,windowAllocations:next}:o)};
+ const candidate={...database,orders:database.orders.map(o=>String(o.id)===c.rootId?{...o,windowAllocations:next}:o)};
+ const sourceOrder=byId.get(from),targetOrder=byId.get(to);
+ if(!sourceOrder.openingKitV1&&!targetOrder.openingKitV1&&!openingIds?.length)return candidate;
+ const oldRows=windowTransferRows(database,from,type),oldTarget=windowTransferRows(database,to,type);
+ const newRows=windowTransferRows(candidate,from,type),newTarget=windowTransferRows(candidate,to,type);
+ const movements=[];
+ for(const [group,row] of oldRows){
+  const remaining=newRows.get(group);
+  if(row.count===(remaining?.count??0))continue;
+  const targetGroup=destinationGroups.get(group);
+  movements.push({row,remaining,target:newTarget.get(targetGroup),offset:oldTarget.get(targetGroup)?.count??0});
+ }
+ return (globalThis.OtOpeningKit||require('./opening-kit.js')).transfer(database,candidate,from,to,movements,openingIds);
 }
 // Copy a measured type as new planned volume, without copying posted operations.
 function measuredWindowCopyDraft(type,id){
@@ -330,12 +390,31 @@ function measuredWindowCopyDraft(type,id){
  if(!Array.isArray(source.geometry.parts)||!source.geometry.parts.length)throw Error('Исходный тип без замера');
  return {...source.geometry,id,name:'',count:1};
 }
+// Both the catalog editor and programmatic copy use the same validated geometry.
+// The old scalar dimensions are a derived cache, never an input for a new type.
+function normalizeMeasuredWindowCopy(row){
+ const copy=structuredClone(row);
+ if(copy.mode==='custom')copy.parts=(globalThis.OtCustomContour||require('./measure-custom-contour.js')).contour(copy.nodes);
+ const m=globalThis.OtMeasurementModel||require('./measure-model.js');
+ const geo=globalThis.OtMeasureGeometry||require('./measure-geometry.js');
+ if(!m.specification(copy,geo.expand).length)throw Error('Добавьте хотя бы одну деталь откоса');
+ for(const k of ['width','height','depth'])delete copy[k];
+ if(copy.mode!=='custom'&&copy.geometry==='rectangle'){
+  const parts=copy.parts.filter(p=>p.enabled!==false);
+  const top=parts.find(p=>p.side==='Верхняя'),left=parts.find(p=>p.side==='Левая'),right=parts.find(p=>p.side==='Правая');
+  if(top)copy.width=top.length;
+  if(left&&left.length===right?.length)copy.height=left.length;
+  if(parts.every(p=>p.depth===parts[0].depth&&!p.pieces?.some(x=>x.depth!=null&&x.depth!==p.depth)))copy.depth=parts[0].depth;
+ }
+ return copy;
+}
 function copyMeasuredWindowType(database,projectId,sourceId,change){
  const c=projectWindowCatalog(database,projectId);
  const source=c.types.find(t=>String(t.id)===String(sourceId));
  if(!source?.geometry?.parts?.length)throw Error('Исходный тип без замера');
  const geometry=JSON.parse(JSON.stringify(source.geometry));
  if(change.parts!==undefined){
+  if(geometry.mode==='custom')throw Error('Изменяйте узлы контура в редакторе замеров');
   if(!Array.isArray(change.parts)||change.parts.length!==geometry.parts.length)throw Error('Некорректные детали');
   geometry.parts=geometry.parts.map((p,i)=>{
    const q=change.parts[i];
@@ -343,6 +422,6 @@ function copyMeasuredWindowType(database,projectId,sourceId,change){
    return {...p,length:q.length,depth:q.depth};
   });
  }
- return addMeasuredWindowType(database,projectId,{...geometry,id:change.id,name:change.name,count:change.count});
+ return addMeasuredWindowType(database,projectId,normalizeMeasuredWindowCopy({...geometry,id:change.id,name:change.name,count:change.count}));
 }
-if(typeof module!=='undefined')module.exports={summarizeWindowTypes,setWindowAllocation,snapshotWindowType,isCatalogWindowType,projectWindowCatalog,projectMeasurementRows,updateProjectWindowAllocation,addProjectWindowType,addMeasuredWindowType,measuredWindowMatches,mergeMeasuredWindowType,transferProjectWindowAllocation,copyMeasuredWindowType,inheritedWindowCutPlanning,updateProjectWindowVariant,hasWindowVariants,validateWindowVariants,measuredWindowCopyDraft,projectWindowDefaults,updateProjectWindowDefaults,hasInheritedWindowConfiguration,projectWindowSpecification,windowAllocationVariants};
+if(typeof module!=='undefined')module.exports={projectBaseMeasurementRows,summarizeWindowTypes,setWindowAllocation,snapshotWindowType,isCatalogWindowType,projectWindowCatalog,projectMeasurementRows,updateProjectWindowAllocation,addProjectWindowType,addMeasuredWindowType,measuredWindowMatches,mergeMeasuredWindowType,transferProjectWindowAllocation,copyMeasuredWindowType,normalizeMeasuredWindowCopy,inheritedWindowCutPlanning,updateProjectWindowVariant,hasWindowVariants,validateWindowVariants,measuredWindowCopyDraft,projectWindowDefaults,updateProjectWindowDefaults,hasInheritedWindowConfiguration,projectWindowSpecification,windowAllocationVariants};

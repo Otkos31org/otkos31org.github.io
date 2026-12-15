@@ -1,0 +1,1026 @@
+// UX-04: one set of fields drives the list, the sketch and the order-wide picker.
+(function(root){
+'use strict';
+const model=root.OtOpeningKit;
+const samples=[
+ ['UK117-Z8','Золотой дуб','#bd8244'],['UQ901-U4','Тёмный дуб','#73503c'],['KDB74-Z8','Антрацит','#454d52'],['KDB74-34','Брашированный антрацит','#555b60'],['KACV8-Z8','Серый','#808381'],['WAQ50-Z6','Белый','#ebece6'],['UJ301-Z8','Махагон','#8e4533']
+];
+const decor={
+ 'Danke':['101 · Белый глянец','102 · Белый сатин','103 · Серый мрамор','104 · Белое дерево','105 · Светлый дуб','106 · Бежевый мрамор','110 · Венге','116 · Гранит'],
+ 'Möller LD-S 30':['Белый матовый','Белый глянец','Белый ручей','Золотой дуб матовый','Золотой дуб глянец','Светлый дуб матовый'],
+ 'Crystallit':['Антрацит','Белый','Дуб натуральный','Альпийский шифер','Бетон','Графит','Венге','Орех','Дуб золотой'],
+ 'Estera':['Дуб золотой','Венге','Белый','Мрамор','Фиеста','Белый дуб','Бристол','Дуб натуральный','Орех','Антрацит'],
+ 'Витраж VPL':['Венге матовый','Золотой дуб матовый','Орех матовый','Белый дуб матовый','Белый сатин','Натуральный дуб матовый','Белый матовый','Мрамор матовый'],
+ 'Эконом':[]
+};
+const films=samples.map(([code,name])=>name+' · '+code);
+function el(p,tag,t='',cls=''){
+ const e=document.createElement(tag);e.className=cls;e.textContent=t;p.append(e);return e;
+}
+const div=(p,cls)=>el(p,'div','',cls);
+function button(p,t,act,cls=''){
+ const b=el(p,'button',t,cls);b.type='button';b.onclick=act;return b;
+}
+function tick(p,t,on=false){
+ const l=el(p,'label','','ok-check'),i=el(l,'input');i.type='checkbox';i.checked=on;
+ el(l,'span',t);return i;
+}
+function number(p,t,v=''){
+ const i=el(el(p,'label',t),'input');i.type='number';i.inputMode='decimal';i.step='any';i.min='0';i.value=v;return i;
+}
+function option(p,label,entries,v,batch=false){
+ const l=el(p,'label',label),s=el(l,'select');
+ s.setAttribute('aria-label',label);
+ if(batch)s.add(new Option('Оставить как есть','keep'));
+ for(const [key,name] of entries)s.add(new Option(name,key));
+ s.value=batch?'keep':v||'';
+ return s;
+}
+function picker(p,initial={},batch=false,onChange=()=>{}){
+ const box=div(p,'ok-options');
+ const w=div(box,''),s=div(box,'');
+ const wall=option(w,'Откосы',[['','Не выбрано'],['white','Белые'],['laminated','Ламинация LG Hausys']],initial.wall,batch);
+ const filmBox=div(w,'');
+ const brand=option(s,'Подоконник',[['','Не выбрано'],...Object.keys(decor).map(v=>[v,v]),['LG Hausys','Ламинация LG Hausys']],initial.brand,batch);
+ const decorBox=div(s,'');
+ const trims=el(box,'details');el(trims,'summary','Шов и примыкание');
+ const seam=option(trims,'Оформление шва',[['','По настройкам типа'],['profile','F-профиль'],['plaster','Под штукатурку']],initial.seam,batch);
+ const joint=option(trims,'Примыкание',[['','Не выбрано'],['plastic','Жидкий пластик'],['start','Стартовый профиль']],initial.joint,batch);
+ function finish(container,label,list,value,isFilm){
+  const values=[...list];
+  if(value&&!values.includes(value))values.push(value);
+  const sel=option(container,label,[['',isFilm?'Выберите плёнку':'Выберите декор'],...values.map(v=>[v,v]),['custom','Другой вариант…']],value);
+  const fields=div(container,'');
+  const custom=el(el(fields,'label',isFilm?'Название плёнки':'Свой декор'),'input');
+  custom.maxLength=isFilm?52:80;
+  const code=isFilm?el(el(fields,'label','Артикул LG Hausys'),'input'):null;
+  if(code)code.maxLength=28;
+  if(!values.length)sel.value='';
+  const refresh=()=>fields.hidden=sel.value!=='custom';
+  sel.addEventListener('change',refresh);refresh();
+  return strict=>{
+   if(sel.value!=='custom')return sel.value;
+   if(!custom.value.trim()||code&&!code.value.trim()){
+    if(strict)throw Error(isFilm?'Укажите название и артикул плёнки':'Укажите декор подоконника');
+    return '';
+   }
+   return custom.value.trim()+(code?' · '+code.value.trim():'');
+  };
+ }
+ const readWall=finish(filmBox,'Плёнка откосов',films,initial.film,true);
+ let readSill;
+ const updateDecor=()=>{
+  const b=brand.value,lg=b==='LG Hausys';
+  decorBox.replaceChildren();readSill=null;
+  if(b&&b!=='keep'){
+   readSill=finish(decorBox,lg?'Плёнка подоконника':'Декор · '+b,lg?films:decor[b],
+    b===initial.brand?(lg?initial.sillFilm:initial.decor):'',lg);
+   if(lg)el(decorBox,'small','Основа производства включена в цену готового изделия.');
+   if(b==='Эконом'&&!initial.decor)el(decorBox,'small','Укажите декор через «Другой вариант» или оставьте выбор на потом.');
+  }
+ };
+ el(filmBox,'small','Передаём свои заготовки. Тариф ламинации проверяется отдельно.');
+ const updateWall=()=>filmBox.hidden=wall.value!=='laminated';
+ updateWall();updateDecor();wall.onchange=updateWall;brand.onchange=updateDecor;
+ box.addEventListener('change',onChange);
+ return {
+  show(slopes,sill){w.hidden=trims.hidden=!slopes;s.hidden=!sill;},
+  read(strict=true){
+   const out={};
+   if(!w.hidden){
+    if(wall.value!=='keep'){
+     out.wall=wall.value;
+     out.film=out.wall==='laminated'?readWall(strict):'';
+     if(strict&&out.wall==='laminated'&&!out.film)throw Error('Выберите плёнку откосов');
+    }
+    if(seam.value!=='keep')out.seam=seam.value;
+    if(joint.value!=='keep')out.joint=joint.value;
+   }
+   if(!s.hidden&&brand.value!=='keep'){
+    out.brand=brand.value;
+    const lg=out.brand==='LG Hausys',chosen=readSill?.(strict)||'';
+    if(strict&&lg&&!chosen)throw Error('Выберите плёнку подоконника');
+    out.sillFilm=lg?chosen:'';out.decor=lg?'':chosen;
+   }
+   return out;
+  }
+ };
+}
+function brief(c,slopes,sill){
+ const parts=[];
+ if(slopes)parts.push(c.wall==='laminated'?c.film||'Плёнка LG':c.wall==='white'?'Белые':'Откосы · не выбрано');
+ if(sill)parts.push(c.brand?model.material(c):'Подоконник · не выбрано');
+ return parts.join(' / ');
+}
+function dimensions(row){
+ const part=side=>row?.parts?.find(p=>p.side===side&&p.enabled!==false);
+ const parts=row?.parts?.filter(p=>p.enabled!==false)||[];
+ const depths=parts.map(p=>p.depth);
+ const custom=row?.mode==='custom';
+ const span=key=>Math.max(...row.nodes.map(n=>n[key]))-Math.min(...row.nodes.map(n=>n[key]));
+ if(custom&&row.nodes?.length)return {width:span('x'),height:span('y'),nodes:row.nodes,parts,custom:true};
+ return {width:part('Верхняя')?.length||row?.width,height:part('Левая')?.length||part('Правая')?.length||row?.height,
+  depth:depths.length&&depths.every(d=>d===depths[0])?depths[0]:undefined,parts,geometry:row?.geometry};
+}
+function sizeCaption(size){
+ const {width,height,depth,parts,geometry,custom}=size;
+ if(custom)return 'Контур · '+parts.length+' дет.';
+ const shaped=parts.find(p=>kindOf(p)!=='straight'&&!['Арка','Полуарка'].includes(p.side));
+ if(shaped)return shaped.side+' · '+({arch:'Арка',halfarch:'Полуарка',triangle:'Треугольная',house:'Домик'}[kindOf(shaped)]||'По деталям');
+ if(geometry&&geometry!=='rectangle'){
+  const shape={triangle:'Треугольный верх',house:'Верх домиком',arch:'Арка',halfarch:'Полуарка',square:'С нижним откосом'};
+  return shape[geometry]||'По деталям';
+ }
+ if(!width||!height||parts.some(p=>p.geometry&&p.geometry!=='straight')||parts.some(p=>p.side==='Правая'&&p.length!==height))return 'По деталям';
+ return [width,height,depth].filter(Boolean).join(' × ');
+}
+function depthCaption(size){
+ const parts=size.parts||[];
+ if(!parts.length||parts.every(p=>p.depth===parts[0].depth))return '';
+ const label=s=>({'Левая':'Л','Правая':'П','Верхняя':'В','Нижняя':'Н'}[s]||s);
+ return 'Глубины, мм · '+parts.map(p=>label(p.side)+' '+p.depth).join(' / ');
+}
+function kindOf(p){
+ return p?.geometry||(/полуарка/i.test(p?.side)?'halfarch':/арка/i.test(p?.side)?'arch':'straight');
+}
+// Same edge on the editable diagram and the saved thumbnail, in clockwise order.
+function edgePath(part,x,y,endX,endY,rise){
+ const dx=endX-x,dy=endY-y,size=Math.hypot(dx,dy)||1;
+ const offset=(part?.direction==='in'?-1:1)*rise/size;
+ const point=(k,bend=0)=>[x+dx*k+dy*offset*bend,y+dy*k-dx*offset*bend].join(' ');
+ const shape=kindOf(part);
+ return (shape==='arch'?' Q'+point(.5,2)+' ':
+  shape==='halfarch'?' Q'+point(0,1.5)+' ':
+  shape==='triangle'?' L'+point(.5,1)+' ':
+  shape==='house'?' L'+point(.2,.5)+' '+point(.5,1)+' '+point(.8,.5)+' ':' L')+point(1);
+}
+// A scaled front elevation. No user text or markup is interpolated into the SVG.
+function sketch(host,size,slopes,sill,c={},large=false){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 240 160');svg.setAttribute('aria-hidden','true');
+ const draw=(name,attrs)=>{
+  const e=document.createElementNS(svg.namespaceURI,name);
+  for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));svg.append(e);return e;
+ };
+ const ratio=Math.max(.35,Math.min(2.6,(+size.width||1200)/(+size.height||1400)));
+ const w=Math.min(172,112*ratio),h=w/ratio,x=120-w/2,y=80-h/2;
+ const color=film=>samples.find(([code])=>film?.endsWith(' · '+code))?.[2]||'#b88a52';
+ const edge=c.wall==='laminated'?color(c.film):'#ebe9df';
+ const sillColor=c.brand==='LG Hausys'?color(c.sillFilm):'#d9d3c5';
+ const path=(d,stroke,sw=1)=>draw('path',{d,fill:'none',stroke,'stroke-width':sw});
+ if(large){
+  for(let i=0;i<240;i+=16)path('M'+i+' 0v160 M0 '+i+'h240','#2b3537',.5);
+ }
+ if(!slopes&&sill){
+  const length=+size.length||1500,depth=+size.sillDepth||300;
+  const h=Math.min(84,Math.max(18,184*depth/length)),y=80-h/2;
+  draw('rect',{x:28,y,width:184,height:h,rx:2,fill:sillColor,stroke:'#eee3cd','data-shape':'sill'});
+  path('M28 '+(y-5)+'v-10m0 5h184m0 -5v10 M217 '+y+'h10m-5 0v'+h+'m-5 0h10','#dfb985',1.5);
+  path('M29 '+(y+h-5)+'h182','#746854',1.5);
+  host.replaceChildren(svg);return;
+ }
+ if(size.custom&&size.nodes.length>=3){
+  // Use the measured contour including arcs; a disabled edge closes the glass only.
+  const contour=draw('g',{'data-shape':'custom'});
+  const edges=size.nodes.map((a,i)=>{
+   const b=size.nodes[(i+1)%size.nodes.length],h=Math.abs(a.rise||0);
+   const chord=Math.hypot(a.x-b.x,a.y-b.y);
+   const r=h&&chord?chord*chord/(8*h)+h/2:0;
+   return {start:'M'+a.x+' '+a.y,segment:(r?' A'+r+' '+r+' 0 '+(h>chord/2?1:0)+' '+(a.rise>0?1:0)+' ':' L')+b.x+' '+b.y,enabled:a.enabled!==false};
+  });
+  const glass=draw('path',{d:edges[0].start+edges.map(e=>e.segment).join('')+' Z',fill:'#30474e'});
+  contour.append(glass);
+  for(const e of edges)if(e.enabled)contour.append(draw('path',{d:e.start+e.segment,fill:'none',stroke:edge,'stroke-width':large?4:2,'vector-effect':'non-scaling-stroke'}));
+  const bounds=()=>{const box=glass.getBBox();
+   if(!box.width||!box.height)return;
+   const scale=Math.min(172/box.width,112/box.height);
+   contour.setAttribute('transform','translate('+(120-scale*(box.x+box.width/2))+' '+(80-scale*(box.y+box.height/2))+') scale('+scale+')');
+   if(sill)draw('rect',{x:110-scale*box.width/2,y:79+scale*box.height/2,width:scale*box.width+20,height:8,rx:1,fill:sillColor});
+  };
+  host.replaceChildren(svg);
+  if(svg.isConnected&&svg.getBoundingClientRect().width)bounds();
+  else requestAnimationFrame(()=>{if(svg.isConnected)bounds();});
+  return;
+ }
+ const g=size.geometry||'rectangle';
+ const crown=['triangle','house','arch','halfarch'].includes(g)?h*.28:0;
+ const left=y+crown,base=y+h,right=x+w;
+ const named=side=>size.parts?.find(p=>p.side===side);
+ const top=root.OtMeasurementModel.windowParts(profiles.some(([k])=>k===g)?g:'rectangle').filter(p=>p.side!=='Нижняя').slice(2);
+ const edgeOf=(p,...points)=>edgePath(p,...points,p?.rise>0?Math.min(20,p.rise*h/(+size.height||1400)):17);
+ const roof=top.length===2?
+  edgeOf(named(top[0].side),x,left,120,y)+edgeOf(named(top[1].side),120,y,right,left):
+  edgeOf(named(top[0].side)||top[0],x,left,right,left);
+ const outline='M'+x+' '+base+edgeOf(named('Левая'),x,base,x,left)+roof+edgeOf(named('Правая'),right,left,right,base);
+ const lower=named('Нижняя'),closed=outline+edgeOf(lower,right,base,x,base)+' Z';
+ draw('path',{d:closed,fill:'#30474e',stroke:'#9baeb0','stroke-width':3,opacity:slopes?1:.4,'data-shape':g});
+ path('M'+(x+w*.15)+' '+(y+h*.61)+'l'+w*.29+' '+(-h*.33)+' M'+(x+w*.26)+' '+(y+h*.62)+'l'+w*.18+' '+(-h*.2),'#526e77',1.8);
+ if(slopes)path(g==='square'||lower?closed:outline,edge,6);
+ if(sill)draw('rect',{x:x-10,y:base-1,width:w+20,height:8,rx:1,fill:sillColor});
+ if(large&&slopes&&!crown&&!size.parts?.some(p=>kindOf(p)!=='straight')){
+  path('M'+x+' '+(y-5)+'v-10m0 5h'+w+'m0 -5v10 M'+(x-6)+' '+y+'h-10m5 0v'+h+'m-5 0h10','#dfb985',1.2);
+ }
+ host.replaceChildren(svg);
+}
+// The sketch and the list share these inputs. Keep inactive measurements only
+// in the dialog. A straight width is not an arc length or a roof slope.
+const profiles=[
+ ['rectangle','Прямое','M4 23V5H28V23'],
+ ['arch','Арка','M4 23V14A12 11 0 0 1 28 14V23'],
+ ['house','Домик','M4 23V12L16 3 28 12V23'],
+ ['halfarch','Полуарка','M4 23V19Q4 4 28 4V23'],
+ ['triangle','Треугольник','M4 23V13L16 3 28 13V23M4 13H28'],
+ ['square','С нижним откосом','M4 23V5H28V23Z']
+];
+function icon(control,d){
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+ svg.setAttribute('viewBox','0 0 32 27');svg.setAttribute('aria-hidden','true');
+ path.setAttribute('d',d);svg.append(path);control.prepend(svg);
+}
+function profileBar(host,dims,change,title='Форма проёма'){
+ const bar=div(host,'ok-shape-bar');
+ bar.setAttribute('role','group');bar.setAttribute('aria-label',title);
+ const extra=div(host,'ok-more-shapes');
+ const buttons=new Map();
+ function collapse(){
+  const wasOpen=!extra.hidden;
+  extra.hidden=true;more.setAttribute('aria-expanded','false');
+  if(wasOpen)more.focus({preventScroll:true});
+  return wasOpen;
+ }
+ for(const [i,[key,label,path]] of profiles.entries()){
+  const b=button(i<3?bar:extra,label,()=>{
+   if(key!==dims.current()){dims.select(key);change();}
+   collapse();sync();
+  });
+  icon(b,path);buttons.set(key,b);
+ }
+ const more=button(bar,'Ещё',()=>{
+  if(!extra.hidden)collapse();
+  else{extra.hidden=false;more.setAttribute('aria-expanded','true');}
+ });
+ function sync(){
+  const active=dims.current();
+  for(const [key,b] of buttons)b.setAttribute('aria-pressed',String(key===active));
+  const other=profiles.slice(3).find(([key])=>key===active);
+  more.textContent=other?({halfarch:'½ арки',triangle:'Треуг.',square:'С низом'})[active]:'Ещё';
+  more.setAttribute('aria-label',other?'Ещё формы · '+other[1]:'Ещё формы');
+  more.classList.toggle('ok-more-selected',!!other);
+  icon(more,other?other[2]:'M7 11L16 19 25 11');
+ }
+ collapse();sync();
+ return {bar,extra,collapse,sync,show(v){bar.hidden=!v;if(!v)collapse();}};
+}
+function dimensionsEntry(fields,inputs,size,quantity,previous=new Map()){
+ const parts=size?.parts||[];
+ let profile=size?.geometry||'rectangle';
+ const options=div(fields.parentElement,'ok-dimension-options ok-kit');
+ fields.after(options);
+ const splitBefore=!!parts.length&&(!size.depth||[...previous.values()].some(p=>p.depth>0&&p.depth!==size.depth));
+ const toggle=tick(options,'Разные глубины',splitBefore);
+ const bySide=div(fields,'ok-depths');
+ const splitKeys=['left','right','top','topRight','lowDepth'];
+ const keys=['height','width','second','bottom','depth',...splitKeys];
+ for(const k of ['second','bottom'])inputs[k]=number(fields,'');
+ for(const k of splitKeys)inputs[k]=number(bySide,'');
+ const sides=()=>root.OtMeasurementModel.windowParts(profile).map(p=>p.side);
+ const cache=new Map([...previous,...parts.map(p=>[p.side,p])]);
+ const pitched=()=>profile==='triangle'||profile==='house';
+ const arc=()=>profile==='arch'||profile==='halfarch';
+ const roles=()=>sides().map((side,i)=>({
+  side,len:i<2?'height':i===2?'width':pitched()?'second':'bottom',
+  dep:i===3&&!pitched()?'lowDepth':splitKeys[i]
+ }));
+ function saveFields(){
+  for(const {side,len,dep} of roles())cache.set(side,{...cache.get(side),side,length:inputs[len].value,
+   depth:toggle.checked||separatedBefore?inputs[dep].value:undefined});
+ }
+ // Only the active profile belongs in the order. The other sides live in this editor.
+ function otherSides(){
+  const active=new Set(sides()),drafts=new Map();
+  for(const [side,p] of cache){
+   if(active.has(side))continue;
+   const depth=toggle.checked?(p.depth??inputs.depth.value):inputs.depth.value;
+   drafts.set(side,{...p,side,length:+p.length,depth:+depth});
+  }
+  return drafts;
+ }
+ function loadFields(){
+  for(const {side,len,dep} of roles()){
+   const old=cache.get(side);
+   inputs[len].value=old?.length||'';
+   inputs[dep].value=(old?.depth??inputs.depth.value)||'';
+  }
+ }
+ if(parts.length)loadFields();
+ let separatedBefore=toggle.checked;
+ const captions=()=>{
+  const slopes=pitched(),roof=slopes?'Левый скат':arc()?'По дуге':'Ширина';
+  return {height:['Высота',profile==='rectangle'?'Высота':'Высота боковин'],
+   width:[roof,arc()?'Длина по дуге':slopes?'Длина левого ската':'Ширина'],
+   second:['Правый скат','Длина правого ската'],bottom:['Низ','Длина нижнего откоса'],
+   depth:['Гл. откоса','Глубина откоса'],left:['Гл. слева','Глубина слева'],right:['Гл. справа','Глубина справа'],
+   top:[slopes?'Гл. лев.':arc()?'Гл. дуги':'Гл. верха',slopes?'Глубина левого ската':'Глубина сверху'],
+   topRight:['Гл. прав.','Глубина правого ската'],lowDepth:['Гл. низа','Глубина снизу']};
+ };
+ const active=()=>['height','width',...(pitched()?['second']:profile==='square'?['bottom']:[]),
+  ...(toggle.checked?roles().map(x=>x.dep):['depth'])];
+ function sync(wall){
+  const split=toggle.checked;
+  toggle.parentElement.hidden=!wall;
+  if(split&&!separatedBefore){
+   for(const {dep} of roles())inputs[dep].value=inputs.depth.value;
+   separatedBefore=true;
+  }
+  bySide.hidden=!wall||!split;
+  const labels=captions(),enabled=new Set(active());
+  for(const k of keys){
+   const f=inputs[k],label=f.parentElement,visible=wall&&enabled.has(k);
+   f.disabled=label.hidden=!visible;f.required=visible;
+   const [short,long]=labels[k];
+   f.setAttribute('aria-label',long+', мм');
+   if(label.firstChild===f)label.prepend(document.createTextNode(''));
+   label.firstChild.nodeValue=label.classList.contains('ok-dim')?short:long+', мм';
+  }
+  bySide.classList.toggle('ok-four',roles().length===4);
+  if(quantity)quantity.parentElement.classList.toggle('ok-single',!wall||split);
+ }
+ function apply(row){
+  const split=toggle.checked,source=new Map([...previous,...row.parts.map(p=>[p.side,p])]);
+  const list=roles().map(({side,len,dep})=>({...source.get(side),side,length:+inputs[len].value,depth:+inputs[split?dep:'depth'].value}));
+  const result={...row,geometry:profile,parts:list};
+  const common=list.every(p=>p.depth===list[0].depth);
+  if(profile!=='rectangle'||!common)result.mode='advanced';
+  if(profile==='rectangle')result.width=+inputs.width.value;
+  else if(profile!==row.geometry)delete result.width;
+  result.height=+inputs.height.value;
+  if(common)result.depth=list[0].depth;
+  else delete result.depth;
+  return result;
+ }
+ return {toggle,options,sync,apply,otherSides,keys,current:()=>profile,active:()=>active().map(k=>inputs[k]),
+  select(v){saveFields();profile=v;loadFields();},
+  reset(){cache.clear();profile='rectangle';toggle.checked=false;separatedBefore=false;},
+  hasDepth:()=>keys.some(k=>!!inputs[k].value)||[...cache.values()].some(p=>!!(p.length||p.depth))};
+}
+function drawing(p,inputs,read,dimensions,size={},quantity){
+ const box=div(p,'ok-drawing'),picture=div(box,'ok-picture'),events=new AbortController();
+ const labels={length:'Подоконник',sillDepth:'Гл. подок.'};
+ const places=[];
+ for(const key of [...(dimensions?.keys||[]),'length','sillDepth']){
+  const input=inputs[key];if(!input)continue;
+  const label=input.parentElement,slot=document.createComment(key);
+  label.before(slot);
+  if(label.firstChild===input)label.prepend(document.createTextNode(''));
+  const title=input.getAttribute('aria-label')||label.firstChild.textContent;
+  input.setAttribute('aria-label',title);
+  input.placeholder='—';
+  input.addEventListener('input',refresh,{signal:events.signal});
+  places.push({key,input,label,slot,title});
+ }
+ function display(show){
+  box.hidden=!show;
+  for(const {key,input,label,slot,title} of places){
+   if(show){
+    label.classList.add('ok-dim','ok-'+key);box.append(label);
+    if(labels[key])label.firstChild.nodeValue=labels[key];
+   }else{
+    label.classList.remove('ok-dim','ok-'+key);slot.after(label);
+    label.firstChild.nodeValue=title;
+   }
+  }
+  refresh();
+ }
+ const sequence=()=>[...places.map(v=>v.input),quantity].filter(i=>i&&!i.disabled&&!i.parentElement.hidden);
+ for(const input of [...places.map(v=>v.input),quantity].filter(Boolean)){
+  input.addEventListener('keydown',e=>{
+   if(e.key!=='Enter'||e.isComposing)return;
+   e.preventDefault();e.stopPropagation();
+   if(!input.reportValidity())return;
+   const list=sequence(),next=list[list.indexOf(input)+1];
+   if(next){next.focus();next.select();}else input.blur();
+  },{signal:events.signal});
+  input.addEventListener('focus',()=>input.select(),{signal:events.signal});
+ }
+ function refresh(){
+  const {slopes,sill,choice}=read();
+  for(const {key,label} of places){
+   if(key==='length'||key==='sillDepth')label.hidden=!sill;
+   if(!box.hidden&&key==='length')label.firstChild.nodeValue=slopes?'Подоконник':'Длина';
+   if(!box.hidden&&key==='sillDepth')label.firstChild.nodeValue=slopes?'Гл. подок.':'Глубина';
+  }
+  const visible=sequence();
+  visible.forEach((f,i)=>f.enterKeyHint=i+1<visible.length?'next':'done');
+  if(box.hidden)return;
+  box.classList.toggle('has-sill',sill);
+  box.classList.toggle('ok-only-sill',!slopes);
+  const geometry=dimensions?.current()||size.geometry;
+  const pitched=['house','triangle'].includes(geometry);
+  box.classList.toggle('ok-split',slopes&&!!dimensions?.toggle.checked);
+  box.classList.toggle('ok-pitched',slopes&&pitched&&!!dimensions);
+  box.classList.toggle('ok-low',slopes&&geometry==='square'&&!!dimensions);
+  const width=pitched?+inputs.width?.value + +inputs.second?.value:['arch','halfarch'].includes(geometry)?null:inputs.width?.value??size.width;
+  sketch(picture,{...size,parts:dimensions&&geometry!==size.geometry?[]:size.parts,geometry,width,height:inputs.height?.value??size.height,
+   length:inputs.length?.value,sillDepth:inputs.sillDepth?.value},slopes,sill,choice,true);
+ }
+ return {box,refresh,display,detach(){events.abort();display(false);for(const {slot} of places)slot.remove();}};
+}
+function quick({db,order,form,fields,width,height,depth,quantity,refresh,initialKind,initialShape}){
+ const enabled=model.canEdit(db,order);
+ const controls=div(form,'ok-kit');form.insertBefore(controls,fields);
+ const kindSection=div(controls,'ok-kind');
+ kindSection.hidden=!enabled;
+ const units=el(form.previousElementSibling,'small','мм','ok-units');
+ form.previousElementSibling.querySelector('h3').after(units);
+ const kinds=div(kindSection,'ok-tabs ok-kind-choices');
+ kinds.setAttribute('role','group');kinds.setAttribute('aria-label','Что замеряем');
+ const kindButtons=new Map([
+  ['slopes',button(kinds,'Только откосы',()=>chooseKind('slopes'))],
+  ['sill',button(kinds,'Только подоконник',()=>chooseKind('sill'))],
+  ['both',button(kinds,'Вместе',()=>chooseKind('both'))],
+ ]);
+ let kind=enabled&&kindButtons.has(initialKind)?initialKind:'slopes';
+ const hasWall=()=>kind!=='sill',hasSill=()=>kind!=='slopes';
+ const focus=()=>(hasWall()?height:length).focus();
+ const chooseKind=value=>{kind=value;sync();};
+ const countLabel=quantity.parentElement.firstChild;
+ if(!enabled)el(controls,'small','Подоконники можно ввести в черновике без утверждённого КП и операций.');
+ const views=div(controls,'ok-view-switch');
+ const plan=button(views,'',()=>mode(true)),list=button(views,'',()=>mode(false));
+ for(const [v,t,path] of [[plan,'Эскиз','M5 22V5H27V22ZM16 5V22M3 23H29'],[list,'Список','M4 6H6M4 13H6M4 20H6M11 6H28M11 13H28M11 20H28']]){
+  v.setAttribute('aria-label',t);v.title=t;icon(v,path);
+ }
+ units.after(views);views.classList.add('ok-kit');
+ plan.dataset.sketchView='';
+ const extras=div(form,'ok-kit');fields.after(extras);
+ const sillFields=div(extras,'ok-pair ok-sill');
+ const length=number(sillFields,'Длина подоконника, мм'),sillDepth=number(sillFields,'Глубина подоконника, мм');
+ const sillShortcut=button(extras,'Оставить только подоконник',()=>{chooseKind('sill');focus();},'ok-sill-shortcut');
+ const info=el(extras,'details','','ok-fold');
+ const saved=el(extras,'details','','ok-fold ok-notebook');
+ function lines(source){
+  saved.replaceChildren();saved.hidden=true;
+  if(!enabled)return;
+  try{
+   const {groups}=model.getDraft(source,order.id);
+   const count=groups.reduce((n,g)=>n+g.items.length,0);
+   if(!count)return;
+   saved.hidden=false;
+   el(saved,'summary','В заказе · '+count+' шт.');
+   for(const g of groups){
+    const size=dimensions(g.row);
+    for(const i of g.items){
+     const a=g.row?[sizeCaption(size),depthCaption(size)].filter(Boolean).join(' · '):'';
+     const b=i.sill?'Под. '+i.sill.length+' × '+i.sill.depth:'';
+     el(saved,'p','№'+i.no+'   '+[a,b].filter(Boolean).join(' / '));
+    }
+   }
+  }catch(error){saved.hidden=false;el(saved,'summary',error.message);}
+ }
+ lines(db);
+ const label=el(info,'summary','Комплектация');
+ let initial=model.inherited(db,order.id);
+ let inAdvanced=false;
+ let options=picker(info,initial,false,()=>sync());
+ const persist=tick(info,'Для следующих замеров заказа');
+ const choices=()=>JSON.stringify([...info.querySelectorAll('input,select')].map(e=>e.type==='checkbox'?e.checked:e.value));
+ let originalChoices=choices();
+ const state=()=>({slopes:hasWall(),sill:hasSill(),choice:options.read(false)});
+ const inputs={width,height,depth,length,sillDepth};
+ const dimensions=dimensionsEntry(fields,inputs,null,quantity);
+ if(enabled&&initialShape)dimensions.select(initialShape);
+ const profiles=enabled?profileBar(controls,dimensions,sync):null;
+ const switcher=profiles?.bar||div(controls,'ok-pair ok-tabs');
+ const frame=drawing(controls,inputs,state,dimensions,{},quantity);
+ dimensions.toggle.onchange=sync;
+ const countBox=div(form,'ok-sketch-meta ok-kit');
+ extras.before(countBox);
+ const countSlot=document.createComment('quantity');
+ quantity.parentElement.before(countSlot);
+ function mode(show){
+  list.setAttribute('aria-pressed',String(!show));plan.setAttribute('aria-pressed',String(show));
+  fields.hidden=sillFields.hidden=show;
+  if(show)countBox.append(dimensions.options,quantity.parentElement);
+  else{fields.after(dimensions.options);countSlot.after(quantity.parentElement);}
+  countBox.hidden=!show;
+  frame.display(show);sync();
+ }
+ function updateShortcut(){
+  sillShortcut.hidden=kind!=='both'||(!length.value&&!sillDepth.value)||wallInputs().every(i=>+i.value>0);
+ }
+ const wallInputs=dimensions.active;
+ function sync(){
+  const wall=hasWall(),pane=hasSill();
+  for(const [key,control] of kindButtons)control.setAttribute('aria-pressed',String(kind===key));
+  dimensions.sync(wall);profiles?.show(wall);profiles?.sync();
+  for(const i of [length,sillDepth]){i.required=pane;i.disabled=!pane;}
+  if(countLabel?.nodeType===Node.TEXT_NODE)countLabel.nodeValue=wall?'Одинаковых окон, шт.':'Одинаковых подоконников, шт.';
+  quantity.setAttribute('aria-label',countLabel.nodeValue);
+  if(!frame.box.hidden)countLabel.nodeValue=wall?'Шт.':'Количество';
+  sillFields.hidden=!pane||!frame.box.hidden;info.hidden=!enabled;
+  countBox.classList.toggle('ok-count-only',!wall);
+  options.show(wall,pane);
+  label.textContent='Комплектация';
+  const c=state().choice;
+  if(c.wall||c.brand)label.textContent+=' · '+brief(c,wall,pane);
+  if(!inAdvanced){updateShortcut();frame.refresh();refresh();}
+ }
+ for(const i of Object.values(inputs))i.addEventListener('input',updateShortcut);
+ mode(enabled);
+ return {
+  hasWall,hasSill,focus:()=>frame.box.hidden?focus():plan.focus({preventScroll:true}),switcher,
+  geometry:dimensions.apply,otherSides:dimensions.otherSides,collapse:()=>profiles?.collapse(),
+  ready:()=>wallInputs().every(i=>!!i.value),
+  firstMissing:()=>[...(hasWall()?wallInputs():[]),...(hasSill()?[length,sillDepth]:[])].find(i=>!(+i.value>0)),
+  changed:()=>choices()!==originalChoices||dimensions.current()!=='rectangle',
+  hasInput:()=>!!(length.value||sillDepth.value||dimensions.hasDepth()),
+  hasChoice:()=>Object.values(options.read(false)).some(Boolean),
+  mountAdvanced(host){
+   inAdvanced=true;frame.detach();sillFields.hidden=!hasSill();
+   const panel=el(host,'section','','ok-kit ok-advanced-opening');
+   panel.setAttribute('aria-label','Комплектация нового проёма');
+   if(hasSill()){
+    el(panel,'strong','Подоконник');
+    panel.append(sillFields);
+   }
+   panel.append(info);
+   return {panel,first:hasSill()?length:null,missing:()=>hasSill()&&[length,sillDepth].find(i=>!(+i.value>0))};
+  },
+  data(){
+   const choice=options.read(),size=hasSill()?{length:+length.value,depth:+sillDepth.value}:null;
+   if(size&&!(size.length>0&&size.depth>0))throw Error('Заполните оба размера подоконника');
+   return {size,choice,defaults:persist.checked?choice:null,needed:!!(size||Object.values(choice).some(Boolean)||persist.checked)};
+  },
+  clear(source){
+   lines(source);
+   for(const i of Object.values(inputs))i.value='';
+   dimensions.reset();profiles?.collapse();quantity.value='1';
+   if(persist.checked)initial={...initial,...options.read(false)};
+   if(!persist.checked){
+    info.querySelector('.ok-options').remove();options=picker(info,initial,false,sync);
+    info.append(persist.parentElement);
+   }
+   originalChoices=choices();info.open=false;sync();focus();
+  }
+ };
+}
+function board({db,order,commit,isCurrent,addWindow,editSills,editGeometry,protectDraft,finishMeasurement}){
+ const dialog=el(document.body,'dialog','','ok-board ok-kit');
+ dialog.setAttribute('aria-label','Комплектация');
+ const header=el(dialog,'header'),back=button(header,'‹',()=>dialog.close());
+ back.setAttribute('aria-label','Назад к заказу');
+ const title=div(header,'');el(title,'small',order.name);
+ const heading=el(title,'h3','Комплектация');
+ const main=el(dialog,'main'),footer=el(dialog,'footer');
+ const status=el(footer,'p','','ok-error');status.setAttribute('role','alert');
+ const hint=el(footer,'p','','ok-pending');hint.setAttribute('role','status');
+ const actions=div(footer,'ok-pair');
+ let id=order.id,editable=model.canEdit(db,order);
+ let work=db,selection=new Set(),pending=false,listMode=false,folded=false,editing=false,scroll=0;
+ let currentDraft,editDirty;
+ const closed=new Set();
+ function finish(){
+  pending=false;
+  finishMeasurement(dialog);
+ }
+ const close=protectDraft(dialog,()=>editing?!!editDirty?.():pending,{
+  close:finish,
+  title:'Изменения не сохранены',stay:'Продолжить правку',cancel:'Отменить правки',
+  note:()=>editing?'Правки этой карточки будут отменены. Остальные проёмы сохранятся в списке.':
+   'При выходе все изменения в списке будут отменены. Чтобы записать их в заказ, вернитесь и нажмите «Сохранить».',
+  discard:()=>editing?gallery():finish()
+ });
+ let choosing=false,closeShapes;
+ const checkDraft=dialog.otCanLeave;
+ dialog.otCanLeave=()=>{
+  if(editing&&closeShapes?.())return false;
+  if(!editing&&choosing){selection.clear();choosing=false;scroll=main.scrollTop;gallery();return false;}
+  if(!checkDraft())return false;
+  if(editing){gallery();return false;}
+  return true;
+ };
+ back.onclick=close;
+ function openOther(open){
+  const go=()=>{dialog.close();open();};
+  if(checkDraft(go))go();
+ }
+ function reset(t){
+  footer.hidden=false;actions.classList.remove('ok-single-action');
+  main.replaceChildren();actions.replaceChildren();status.textContent='';heading.textContent=t;main.scrollTop=0;
+ }
+
+ const findOrder=(key=id)=>work.orders.find(o=>String(o.id)===String(key));
+ dialog.otSketchSource=()=>{
+  if(pending||editing&&editDirty?.())throw Error('Сначала сохраните изменения в заказе.');
+  if(isCurrent&&!isCurrent())throw Error('Карточка изменилась. Откройте заказ заново.');
+  return {db:work,order:findOrder()};
+ };
+ const paper=button(header,'Лист замера',()=>{
+  try{
+   const args=dialog.otSketchSource();
+   root.OtSketchDocumentBridge.preview(args.db,args.order);
+  }catch(e){status.textContent=e.message;footer.hidden=false;}
+ },'ok-link kg-paper');
+ let mode='types',filter='all',autoFold=true;
+ const remember=()=>{selection.clear();choosing=false;filter='all';scroll=0;closed.clear();autoFold=true;};
+ const switchTo=(project,nextDraft)=>{
+  id=project.id;editable=model.canEdit(work,project);currentDraft=nextDraft;remember();listMode=false;
+  title.querySelector('small').textContent=projectName(project);
+ };
+ function projectName(o){
+  const chain=[o.name],seen=new Set([String(o.id)]);
+  while(o.parent!=null){
+   o=findOrder(o.parent);
+   if(!o||seen.has(String(o.id)))break;
+   seen.add(String(o.id));if(o.parent!=null)chain.unshift(o.name);
+  }
+  return chain.join(' / ');
+ }
+ function metrics(groups){
+  const rows=groups.filter(g=>g.row);
+  const n=rows.reduce((s,g)=>s+g.items.length,0);
+  const sills=groups.filter(g=>!g.row).reduce((s,g)=>s+g.items.length,0);
+  if(!n)return sills?'Подоконники · '+sills:'Нет замеров';
+  let text='Окна · '+n;
+  try{
+   const total=rows.flatMap(g=>root.OtMeasurementModel.specification(g.row,root.OtMeasureGeometry.expand)).reduce((s,p)=>s+p.linear,0);
+   if(Number.isFinite(total)&&total>0)text+='  ·  '+total.toLocaleString('ru-RU',{maximumFractionDigits:3})+' п.м.';
+  }catch{ text+=' · проверьте замер'; }
+  return text+(sills?' · Под. '+sills:'');
+ }
+ const finishOf=(row,item)=>item.choice.wall||row?.cuttingMaterial||row?.finish||'';
+ const wallKey=(row,item)=>['white','laminated'].includes(finishOf(row,item))?finishOf(row,item):'';
+ function watchHold(b,items){
+  if(choosing||!editable)return;
+  let timer,x,y,held=false;
+  const cancel=()=>clearTimeout(timer);
+  b.addEventListener('pointerdown',e=>{
+   cancel();if(!e.isPrimary||e.button!==0)return;
+   x=e.clientX;y=e.clientY;held=false;
+   timer=setTimeout(()=>{
+    if(!b.isConnected)return;
+    held=true;choosing=true;for(const item of items)selection.add(item.id);
+    scroll=main.scrollTop;gallery();
+   },500);
+  });
+  b.addEventListener('pointermove',e=>{if(Math.hypot(e.clientX-x,e.clientY-y)>10)cancel();});
+  for(const name of ['pointerup','pointercancel','pointerleave','lostpointercapture'])b.addEventListener(name,cancel);
+  b.addEventListener('click',e=>{if(held){e.stopImmediatePropagation();e.preventDefault();}},true);
+  b.oncontextmenu=e=>e.preventDefault();
+ }
+ function gallery(){
+  editing=false;editDirty=null;reset('Комплектация');back.setAttribute('aria-label','Назад к заказу');
+  hint.textContent=pending?'Изменения ещё не записаны в заказ':'';
+  const draft=currentDraft??=model.getDraft(work,id),{groups,other}=draft;
+  const all=groups.flatMap(g=>g.items);
+
+  title.querySelector('small').textContent=projectName(findOrder());
+  const visible=(row,item)=>mode!=='windows'||filter==='all'||filter===wallKey(row,item);
+  const shown=groups.flatMap(g=>g.items.filter(i=>visible(g.row,i)));
+  const projectMode=mode==='projects',windows=mode==='windows';
+  const projects=model.projectChoices(work,id);
+  if(autoFold){
+   folded=all.length>8;
+   if(folded)groups.forEach(g=>closed.add(g.items[0].id));
+   autoFold=false;
+  }
+  paper.hidden=!groups.some(g=>g.row);
+  const controls=div(main,'ok-pair ok-tabs kg-tabs');
+  for(const [name,value] of [['По типам','types'],['Окна','windows'],['Подпроекты','projects']]){
+   const b=button(controls,name,()=>{mode=value;listMode=false;filter='all';scroll=0;gallery();});
+   b.setAttribute('aria-pressed',String(mode===value&&!listMode));
+  }
+  const summary=div(main,'kg-summary');
+  el(summary,'strong',metrics(groups));
+  if(!projectMode)button(summary,listMode?'Эскизы':'Список',()=>{listMode=!listMode;scroll=0;gallery();},'ok-link');
+  if(windows&&all.length&&!choosing){
+   const filters=div(main,'kg-filters');
+   for(const [key,name] of [['white','Белые'],['laminated','Ламинация'],['','Не задано']]){
+    const n=groups.reduce((s,g)=>s+g.items.filter(i=>wallKey(g.row,i)===key).length,0);
+    const f=button(filters,name+' · '+n,()=>{filter=filter===key?'all':key;scroll=0;gallery();});
+    f.setAttribute('aria-pressed',String(filter===key));f.disabled=!n;
+   }
+  }
+
+  if(!editable)el(main,'p','Только просмотр. Изменения доступны в черновике без утверждённого КП, операций и складских привязок.','ok-note');
+  if(!all.length&&!projectMode)el(main,'p','Добавьте замер или задайте комплектацию для следующих окон.','ok-note');
+  const toolbar=div(main,'ok-line ok-select');
+  const select=editable&&all.length?button(toolbar,choosing?'Снять выбор':'Выбрать',()=>{
+   choosing=!choosing;if(!choosing)selection.clear();scroll=main.scrollTop;gallery();
+  },'ok-link'):null;
+  select?.setAttribute('aria-pressed',String(choosing));
+  toolbar.hidden=!all.length||(!editable&&(listMode||windows||projectMode));
+  const checks=[];
+  function mark(p,items,t){
+   if(!choosing)return;
+   const i=tick(p,t);checks.push({i,items});
+   i.onchange=()=>{for(const item of items)i.checked?selection.add(item.id):selection.delete(item.id);sync();};
+   i.disabled=!editable;
+  }
+  if(all.length){
+   mark(toolbar,shown,'Все · '+shown.length);
+   if(!choosing&&!listMode&&!windows&&!projectMode)button(toolbar,folded?'Развернуть':'Свернуть',()=>{
+    folded=!folded;closed.clear();if(folded)groups.forEach(g=>closed.add(g.items[0].id));gallery();
+   },'ok-link');
+  }
+  function open(items,row){
+   scroll=main.scrollTop;edit(draft,items,row);
+  }
+  function thumb(p,row,item,group=false){
+   const holder=div(p,'ok-thumb');
+   sketch(holder,{...dimensions(row),length:item.sill?.length,sillDepth:item.sill?.depth},!!row,!!item.sill,group?{}:{...item.choice,wall:finishOf(row,item)});
+  }
+  function entry(parent,row,item,mini=false,remote=null){
+   const line=div(parent,'ok-entry'+(mini?' kg-mini':''));
+   if(!remote)mark(line,[item],'№'+item.no);
+   const b=button(line,'',()=>{
+    if(remote){switchTo(remote.project,remote.draft);edit(remote.draft,[item],row);}
+    else if(choosing)line.querySelector('input').click();
+    else open([item],row);
+   },'ok-item');
+   if(!choosing)el(b,'strong','№'+item.no,'ok-number');
+   const c=item.choice,s=item.sill,size=dimensions(row);
+   if(!listMode&&(mini||!choosing))thumb(b,row,item);
+   const caption=div(b,'ok-caption');
+   const dims=row?sizeCaption(size):'';
+   if(dims)el(caption,'strong',dims);
+   if(depthCaption(size))el(caption,'small',depthCaption(size));
+   if(s)el(caption,'strong','Под. '+s.length+' × '+s.depth);
+   const inherited=!c.wall&&(row?.cuttingMaterial||row?.finish);
+   const wallLabel=inherited==='laminated'?'Ламинация по типу':inherited==='white'?'Белые по типу':'';
+   const finish=brief(c,!!row,!!s).replace('Откосы · не выбрано',wallLabel||'Откосы · не выбрано');
+   el(caption,'small',!wallLabel&&!c.wall&&!c.brand?'Комплектация не выбрана':finish);
+   if(!remote){if(choosing)checks.at(-1).button=b;else watchHold(b,[item]);}
+   if(mini)line.dataset.wall=wallKey(row,item)||'unset';
+   b.setAttribute('aria-label','Проём №'+item.no+' · '+[...caption.children].map(c=>c.textContent).join(' · '));
+  }
+
+  function drawProjects(){
+   const active=findOrder();
+   const projectList=[active,...projects.map(p=>findOrder(p.id))];
+   const aggregate=[];
+   let incomplete=false;
+   for(const project of projectList){
+    const here=project===active;
+    if(choosing&&!here)continue;
+    const card=el(main,'section','','ok-type kg-project');
+    if(here)card.classList.add('kg-current');
+    const label=projectName(project);
+    let source;
+    try{source=here?draft:model.getDraft(work,project.id);}
+    catch(e){el(card,'strong',label);el(card,'p',e.message,'ok-error');incomplete=true;continue;}
+    aggregate.push(...source.groups);
+    const link=button(card,'',()=>{
+     if(here){mode='types';scroll=0;gallery();return;}
+     switchTo(project,source);gallery();
+    },'kg-project-title');
+    const h=div(link,'');el(h,'strong',label);el(h,'small',metrics(source.groups));
+    el(link,'span',here?'Открыто':'Открыть');
+    if(project.parent==null&&projects.length)el(card,'small','Без подпроекта','kg-root');
+    const tiles=div(card,'kg-grid');
+    for(const g of source.groups)for(const item of g.items)entry(tiles,g.row,item,true,here?null:{project,draft:source});
+   }
+   if(!choosing)summary.firstChild.textContent=incomplete?'Проверьте замеры проектов':'Всего · '+metrics(aggregate);
+   if(!projects.length&&editable)el(main,'p','Откройте проём или выберите несколько. В поле «Подпроект» можно создать новый.','ok-note');
+  }
+  function drawWindows(){
+   const deck=div(main,listMode?'kg-list':'kg-grid');
+   const rows=groups.flatMap(g=>g.items.filter(i=>visible(g.row,i)).map(i=>({i,row:g.row})));
+   for(const {i,row} of rows.sort((a,b)=>a.i.no-b.i.no))entry(deck,row,i,!listMode);
+  }
+  if(projectMode)drawProjects();else if(windows)drawWindows();else groups.forEach(({row,items},index)=>{
+   const section=el(main,'section','','ok-type');
+   const bar=div(section,'ok-line');
+   const first=items[0],key=first.id,collapsed=!listMode&&closed.has(key);
+   const name=row?.name||'Подоконники';
+   const fold=button(bar,'',()=>{
+    if(choosing){bar.querySelector('input').click();return;}
+    if(listMode){open(items,row);return;}
+    collapsed?closed.delete(key):closed.add(key);folded=closed.size>0;
+    scroll=main.scrollTop;gallery();
+   },'ok-type-name');
+   if(!listMode)thumb(fold,row,first,true);
+   const label=div(fold,'');
+   const type=row?'Тип '+(draft.numbers[row.id]??index+1):'Подоконники';
+   el(label,'strong',type+' · '+items.length+' шт.');
+   const size=dimensions(row);
+   el(label,'small',row?sizeCaption(size):first.sill.length+' × '+first.sill.depth);
+   if(row&&depthCaption(size))el(label,'small',depthCaption(size));
+   if(row&&name!==type)el(label,'small',name,'kg-desc');
+   if(!listMode){fold.setAttribute('aria-expanded',String(!collapsed));el(fold,'span',collapsed?'＋':'−');}
+   watchHold(fold,items);
+   mark(bar,items,'Тип');
+   if(!collapsed){
+    if(!listMode&&items.length>1&&editable&&!choosing)button(section,'Изменить весь тип',()=>open(items,row),'ok-link kg-type-action');
+    const mini=items.length>4&&!listMode;
+    const holder=mini?div(section,'kg-grid'):section;
+    items.forEach(item=>entry(holder,row,item,mini));
+   }
+  });
+  if(other.length&&String(id)===String(order.id)){
+   const legacy=el(main,'details','','ok-fold');
+   el(legacy,'summary','Без привязки · подоконники '+other.reduce((n,s)=>n+s.count,0)+' шт.');
+   other.forEach(s=>el(legacy,'p',s.label+' · '+s.material+' · '+s.length+' × '+s.depth+' · '+s.count+' шт.'));
+   button(legacy,'Открыть подоконники',()=>openOther(editSills));
+  }
+  if(editable)button(main,'Для новых окон…',()=>open([],null),'ok-link');
+  if(!order.archived&&String(id)===String(order.id))button(main,'＋ Новый замер',()=>openOther(addWindow),'ok-link');
+  const apply=button(actions,'',()=>{
+   const selected=all.filter(i=>selection.has(i.id));
+   open(selected,selected.length===1?groups.find(g=>g.items.includes(selected[0])).row:null);
+  });
+  const save=button(actions,'Сохранить',()=>{
+   try{if(work!==db)commit(work);finish();}catch(e){status.textContent=e.message;}
+  },'ok-primary');
+  function sync(){
+   for(const {i,items,button} of checks){
+    const checked=items.filter(item=>selection.has(item.id)).length;
+    i.checked=checked===items.length;i.indeterminate=checked>0&&!i.checked;
+    button?.setAttribute('aria-pressed',String(i.checked));
+   }
+   apply.textContent=selection.size?'Изменить · '+selection.size:'Выберите проёмы';
+   apply.disabled=!editable||!selection.size;save.disabled=!pending;
+   apply.hidden=!choosing;save.hidden=!pending;
+   actions.classList.toggle('ok-single-action',!choosing||!pending);
+   footer.hidden=editable&&!pending&&!choosing;
+  }
+  sync();
+  if(!editable&&!pending){actions.replaceChildren();button(actions,'Закрыть',close,'ok-primary');}
+  main.scrollTop=scroll;
+ }
+ function edit(draft,items,row){
+  closeShapes=null;paper.hidden=true;
+  const one=items.length===1?items[0]:null,defaults=!items.length;
+  const slopes=defaults||items.some(i=>i.rowId!==undefined),sills=defaults||items.some(i=>i.sill);
+  editing=true;reset(one?'Проём №'+one.no:defaults?'Для новых окон':'Выбрано · '+items.length);
+  back.setAttribute('aria-label','К списку проёмов');
+  hint.textContent=editable?'Сохранение — в списке проёмов':'';
+  const initial=one?.choice||model.inherited(work,id);
+  let size=dimensions(row),staged,frame,addSill,drawingView,dims,geometry,previous=new Map();
+  const source=one?model.editableType(work,id,row):null;
+  const inputs={};
+  if(one){
+   el(main,'p',(row?.name||'Только подоконник')+' · мм','ok-note');
+   frame=div(main,'');
+   const measures=div(main,'ok-measures'),fields=div(main,'ok-pair');fields.hidden=true;
+   let profiles;
+   closeShapes=()=>profiles?.collapse();
+   function createDimensions(){
+    const base=staged||source;
+    if(!base||base.mode==='custom'||!['rectangle','triangle','house','arch','halfarch','square'].includes(base.geometry))return;
+    const template=root.OtMeasurementModel.windowParts(base.geometry);
+    const needsDetails=p=>p.enabled===false||p.pieces?.length||kindOf(p)!==kindOf({side:p.side});
+    if(template.length!==base.parts.length||base.parts.some((p,i)=>p.side!==template[i].side||needsDetails(p))||
+       base.parts[0].length!==base.parts[1].length)return;
+    for(const [key,t] of [['height','Высота, мм'],['width','Ширина, мм'],['depth','Глубина откоса, мм']])
+     inputs[key]=number(fields,t,size[key]);
+    dims=dimensionsEntry(fields,inputs,size,null,previous);
+    dims.sync(true);
+    const refresh=()=>{dims.sync(true);drawingView?.refresh();};
+    dims.toggle.onchange=refresh;
+    // Keep an alternate shape with joints in the full editor, where they are visible.
+    if([...previous.values()].some(needsDetails))return;
+    profiles=profileBar(frame,dims,refresh);
+    frame.before(profiles.bar,profiles.extra);
+   }
+   createDimensions();
+   geometry=()=>{
+    const base=staged||source;
+    if(!inputs.width)return structuredClone(base);
+    return dims.apply(base);
+   };
+   function showMeasures(){
+    measures.replaceChildren();measures.hidden=!row;
+    if(source){
+     const edit=button(measures,'',()=>{
+      try{
+       const seed=geometry();
+       if(seed.mode==='simple')seed.mode='advanced';
+       const drafts=dims?.otherSides()??previous;
+       const before=JSON.stringify([seed,...drafts]);
+       editGeometry(seed,one.no,(edited,otherSides)=>{
+        if(!edited.parts.some(p=>p.enabled!==false))throw Error('Добавьте хотя бы одну деталь откоса');
+        if(JSON.stringify([edited,...otherSides])===before)return;
+        previous=otherSides;
+        staged=structuredClone(edited);size=dimensions(staged);
+        drawingView.detach();drawingView=null;
+        profiles?.bar.remove();profiles?.extra.remove();profiles=null;
+        dims?.options.remove();fields.querySelector('.ok-depths')?.remove();
+        for(const key of dims?.keys||[]){
+         inputs[key]?.parentElement.remove();delete inputs[key];
+        }
+        dims=null;createDimensions();showMeasures();draw();status.textContent='';
+        measures.querySelector('button').focus({preventScroll:true});
+       },drafts);
+      }catch(e){status.textContent=e.message;}
+     },'ok-geometry');
+     edit.setAttribute('aria-label','Вид детали и стыки');
+     const label=el(edit,'span','Вид детали и стыки');
+     if(inputs.width&&!profiles)el(label,'small','Здесь можно вернуться к сложной форме');
+     if(!inputs.width){
+      el(label,'small',sizeCaption(size));
+      if(depthCaption(size))el(label,'small',depthCaption(size));
+     }
+    }
+    if(row&&!inputs.width){
+     const details=el(measures,'details');
+     el(details,'summary','Размеры деталей · '+size.parts.length);
+     for(const p of size.parts)el(details,'small',p.side+' · '+Number(Number(p.length).toFixed(2))+' × '+p.depth+' мм');
+     if(!source)details.open=true;
+    }
+   }
+   showMeasures();
+   if(!one.sill&&editable){
+    addSill=tick(main,'Добавить подоконник');
+    addSill.onchange=()=>{
+     inputs.length.parentElement.hidden=inputs.sillDepth.parentElement.hidden=!addSill.checked;
+     picks.show(slopes,addSill.checked);drawingView.refresh();
+    };
+   }
+   if(one.sill||addSill){
+    inputs.length=number(fields,'Длина подоконника, мм',one.sill?.length);
+    inputs.sillDepth=number(fields,'Глубина подоконника, мм',one.sill?.depth);
+    if(addSill)inputs.length.parentElement.hidden=inputs.sillDepth.parentElement.hidden=true;
+   }
+  }else if(!defaults)el(main,'p','Изменятся только выбранные свойства существующих изделий. Размеры сохранятся.','ok-note');
+  else el(main,'p','Выбор подставится в следующие замеры. Сохранённые окна останутся прежними.','ok-note');
+  const picks=picker(main,initial,items.length>1,()=>drawingView?.refresh());
+  picks.show(slopes,sills);
+
+  const targetable=editable&&!defaults&&items.every(i=>i.rowId!==undefined);
+  let move,targetName,targets=[];
+  if(targetable){
+   targets=model.projectChoices(work,id);
+   move=option(main,'Подпроект',[['','Оставить · '+projectName(findOrder())],
+    ...targets.map((p,i)=>['to'+i,projectName(findOrder(p.id))]),['new','＋ Новый подпроект']],'');
+   targetName=el(el(main,'label','Название подпроекта'),'input');
+   targetName.parentElement.hidden=true;targetName.placeholder='Например, 2-й этаж';targetName.autocomplete='off';
+   move.onchange=()=>{
+    targetName.parentElement.hidden=move.value!=='new';
+    if(move.value==='new')targetName.focus();
+   };
+  }
+  function applyAssignment(next,ids){
+   if(!move?.value)return next;
+   let destination;
+   if(move.value==='new'){
+    const name=targetName.value.trim();
+    if(!name)throw Error('Введите название подпроекта.');
+    if(next.orders.some(o=>String(o.parent)===String(id)&&String(o.name||'').trim().toLowerCase()===name.toLowerCase()))
+     throw Error('Подпроект уже существует. Выберите его из списка.');
+    destination='project_'+crypto.randomUUID();
+    next={...next,orders:[...next.orders,{id:destination,name,parent:id,status:'Новый замер'}]};
+   }else destination=targets.find((p,i)=>move.value==='to'+i)?.id;
+   return model.assignProject(next,id,destination,ids);
+  }
+  function draw(){
+   if(!frame)return;
+   drawingView?.detach();frame.replaceChildren();
+   drawingView=drawing(frame,inputs,()=>({slopes,sill:sills||!!addSill?.checked,choice:picks.read(false)}),dims,size);
+   drawingView.display(true);dims?.sync(true);
+  }
+  draw();
+  const values=()=>JSON.stringify([dims?.current(),...[...main.querySelectorAll('input,select')].map(e=>e.type==='checkbox'?e.checked:e.value)]);
+  const original=values();
+  editDirty=()=>!!staged||values()!==original;
+  if(!editable){
+   main.querySelectorAll('input,select,button').forEach(e=>e.disabled=true);button(actions,'Назад',gallery);return;
+  }
+  button(actions,'Отмена',gallery);
+  button(actions,'Применить',()=>{
+   try{
+    const patch=picks.read(),copy=structuredClone(draft);
+    if(!move?.value&&!Object.keys(patch).length)throw Error('Выберите, что изменить');
+    const chosen=new Set(items.map(i=>i.id));
+    if(defaults)copy.kit.defaults={...copy.kit.defaults,...patch};
+    let next=work;
+    for(const item of copy.kit.items.filter(i=>chosen.has(i.id))){
+     if(one){
+      if(one.sill||addSill?.checked)item.sill=model.linkedSill(item,+inputs.length.value,+inputs.sillDepth.value);
+      if(staged||inputs.width){
+       const edited=geometry();
+       const invalid=Object.values(inputs).find(i=>!i.parentElement.hidden&&!i.disabled&&!(+i.value>0));
+       if(invalid){invalid.focus();throw Error('Укажите размер больше нуля');}
+       if(!staged&&model.isSimple(source)&&edited.mode==='simple'){
+        const {width,height,depth}=edited;
+        if(width!==size.width||height!==size.height||depth!==size.depth)
+         next=model.resize(work,id,copy,item,{width,height,depth});
+       }else next=model.reshape(work,id,copy,item,edited);
+      }
+     }
+     model.apply(item,patch);
+    }
+    const updated=applyAssignment(model.save(next,id,copy),[...chosen]);
+    work=updated;currentDraft=null;pending=true;selection.clear();choosing=false;
+    filter='all';
+    if(move?.value){remember();mode='projects';listMode=false;}
+    gallery();
+   }catch(e){status.textContent=e.message;}
+  },'ok-primary');
+ }
+ dialog.onclose=()=>dialog.remove();
+ try{gallery();}catch(e){reset('Комплектация');status.textContent=e.message;}
+ dialog.showModal();return dialog;
+}
+root.OtKitUI={quick,board,icon,kindOf,edgePath,profileBar};
+})(globalThis);
