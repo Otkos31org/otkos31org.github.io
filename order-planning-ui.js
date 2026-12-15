@@ -301,6 +301,19 @@ function open(ctx,initial){
  const status=el('p','');
  status.setAttribute('role','status');
  el('style',`
+  dialog[data-order-planning][data-stage-price]{font:15px/1.35 Arial,sans-serif;overflow-wrap:anywhere;background:#1d2122}
+  dialog[data-stage-price] .ot-planning-nav{display:none!important}
+  dialog[data-stage-price] h3{margin:0 0 12px}
+  dialog[data-stage-price] :is(button,input){box-sizing:border-box;min-width:0;max-width:100%;border-radius:8px;font-size:16px}
+  dialog[data-stage-price] [data-quote-draft]{border-top:1px solid #3a4040;padding:12px 0 6px}
+  dialog[data-stage-price] label{display:grid;grid-template-columns:1fr minmax(0,48%);gap:8px;align-items:center;color:#c7cfcd;margin-top:6px}
+  dialog[data-stage-price] label input{margin:0;background:#101314;text-align:right;padding:8px}
+  dialog[data-stage-price] label input[readonly]{color:#eee;background:transparent;border:0}
+  dialog[data-stage-price] output{display:block;color:#83dfae;margin:4px 0 8px;font-weight:600}
+  dialog[data-stage-price] [role=status]{color:#ffc5ac;margin:0}
+  dialog[data-stage-price] .ot-planning-body button{margin:6px 0 0;width:100%;white-space:normal}
+  dialog[data-stage-price] button[data-save-plan]{background:#e5b970;color:#191914;font-weight:600}
+  dialog[data-stage-price] .ot-planning-body>div:last-child{display:flex;gap:6px}
   dialog[data-order-planning]:is([data-planning-tab=quote],[data-planning-tab=docs])>:is(.ot-planning-nav,.ot-planning-body){
    box-sizing:border-box;min-inline-size:0;max-inline-size:100%;overflow-x:clip;overflow-wrap:anywhere
   }
@@ -359,6 +372,17 @@ function open(ctx,initial){
  function optionalCost(){try{return baseCost();}catch{return null;}}
  let draft=structuredClone(current().quoteDraftsV1)??model.quoteDraftFromVersion(current().quoteVersionsV1?.at(-1))??
   {mode:'simple',simple:[],extended:[]};
+ // First stage entry uses the same unsaved lines as “Добавить объём работ”.
+ // Do not replace an existing quote or restore deleted lines on re-render.
+ const firstPlan=ctx.fromProgress&&!current().quoteDraftsV1&&!current().quoteVersionsV1?.length&&
+  !current().preEstimate&&!current().commercialOffer;
+ let measuredRows=false;
+ if(firstPlan){
+  const rows=ctx.works();
+  measuredRows=rows.length>0;
+  draft.simple=measuredRows?rows:[['','п/м',null,null]];
+  draft.categories={simple:draft.simple.map(()=>'work')};
+ }
  draft.vat??=cfg.vat;
  const quoteRevision=()=>JSON.stringify([current().quoteDraftsV1??null,current().quoteVersionsV1??[]]);
  let originalQuote=quoteRevision();
@@ -1053,6 +1077,46 @@ function open(ctx,initial){
   }
   const margin=percentField(controls,'Целевая маржинальность, %','Изменить маржинальность','margin',method==='margin'?scenario.value:'');
   margin.field.dataset.priceInput='margin';
+  const compare=fold(controls,'Варианты цены',ctx.consoleAction==='pricing'||ctx.consoleAction==='measurePrice');
+  compare.className='ot-margin-options';
+  const termsHint=el('small','',compare);
+  const columnLabels=el('div','',compare);
+  for(const label of ['Маржа','Цена','Прибыль'])el('span',label,columnLabels);
+  const options=[30,35,40,45,50].map(value=>{
+   const row=button('',()=>{
+    margin.field.value=String(value);
+    margin.field.dispatchEvent(new Event('input',{bubbles:true}));
+    compare.open=false;
+    compare.querySelector('summary').focus({preventScroll:true});
+   },compare);
+   row.dataset.marginOption=String(value);
+   el('strong',value+' %',row);
+   return {row,value,total:el('span','',row),profit:el('span','',row)};
+  });
+  function comparePrices(cost){
+   // Same quote model and same cents as the manual editor. A selection only
+   // fills the proposal. It must not save a scenario or rewrite any quote.
+   compare.hidden=!(cost>0);
+   let config;
+   try{
+    config={...cfg,fee:number(fee,'комиссия'),vat:number(vat,'НДС')};
+    if(config.fee<0||config.fee>100||config.vat<0||config.vat>100)throw Error();
+   }catch{config=null;}
+   termsHint.textContent=!config?'Проверьте комиссию и НДС.':!cost?'Для сравнения нужна положительная себестоимость.':
+    'Комиссия '+percent(config.fee)+' · НДС '+percent(config.vat)+
+    (current().fullReviewV1?.summary?.stockCostCents===null?' · затраты неполные':'');
+   for(const {row,value,total,profit} of options){
+    let result=null;
+    if(config&&cost>0){
+     try{result=model.quotePricePreview(cost,config,{mode:'margin',value});}
+     catch{/* Some margin targets are unreachable after fees and VAT. */}
+    }
+    row.disabled=!result;
+    row.setAttribute('aria-pressed',String(!!result&&method==='margin'&&Number(margin.field.value)===value));
+    total.textContent=result?rub(result.revenue):'Недоступно';
+    profit.textContent=result?rub(result.profit):'—';
+   }
+  }
   // A manually entered low price can legitimately display a negative achieved margin.
   margin.field.removeAttribute('min');
   for(const field of [manual,margin.field]){
@@ -1089,6 +1153,13 @@ function open(ctx,initial){
   const saveBar=el('div','',editor);saveBar.dataset.priceActions='';
   let preview=null;
   const savePlanButton=button('Сохранить расчёт',()=>persist(preview),saveBar);
+  const restore=button('Отменить подбор',()=>{
+   delete priceScenarios[mode];
+   pendingPriceSaves.delete(mode);
+   select('pricing');
+   body.querySelector('[data-price-input=price]').focus();
+  },saveBar);
+  restore.className='ot-restore-price';
   const saveState=el('small','',saveBar);saveState.dataset.priceState='';saveState.setAttribute('aria-live','polite');
   const draftPrice=el('small','',saveBar);
 
@@ -1143,7 +1214,7 @@ function open(ctx,initial){
     ctx.save({pricingScenarioV1:book});
     acceptPricing(book);pendingPriceSaves.delete(mode);
     for(const key of Object.keys(edits))delete edits[key];
-    saveState.textContent='Расчёт сохранён';return;
+    restore.hidden=true;saveState.textContent='Расчёт сохранён';return;
    }
    const next=structuredClone(draft);
    const basisChanged=(storedBasis?.metres??null)!==record.metres||(storedBasis?.openings??null)!==record.openings;
@@ -1172,6 +1243,8 @@ function open(ctx,initial){
   }
   function draw(editing){
    const cost=optionalCost();
+   comparePrices(cost);
+   restore.hidden=!Object.keys(edits).length;
    let available={};
    try{available=paidVolume().volume;}catch{/* The proposal below shows the validation message. */}
    for(const [key,field] of Object.entries(units)){
@@ -1238,6 +1311,49 @@ function open(ctx,initial){
    button('Применить к черновику КП',()=>persist(preview,nextRows),output);
   }
   draw();
+ }
+ // A short view of the existing simple quote draft. Only its explicit save
+ // persists the draft. The order and its transactions are confirmed later.
+ function renderStagePrice(){
+  d.dataset.stagePrice='';
+  d.setAttribute('aria-label','Цена работ');
+  el('h3','Цена работ',body);
+  const review=()=>model.draftQuote({...current(),quoteDraftsV1:draft});
+  const total=document.createElement('output');
+  function refresh(){
+   status.textContent='';
+   try{total.textContent='Итого для заказчика · '+rub(review().total);}
+   catch{total.textContent='Итого для заказчика · —';}
+  }
+  for(const row of draft.simple){
+   const line=el('div','',body);line.dataset.quoteDraft='';
+   if(measuredRows)el('strong',row[0],line);
+   for(const [k,name] of ['Название','Единица','Количество','Цена, ₽'].entries()){
+    if(measuredRows&&k<2)continue;
+    const unit=row[1]==='п/м'?'п.м.':row[1];
+    const label=measuredRows?(k===2?'Объём, '+unit:'Цена за '+unit+', ₽'):name;
+    const field=input(line,label,row[k]??'','text');
+    field.setAttribute('aria-label',name);
+    field.readOnly=measuredRows&&k===2;
+    if(field.readOnly)field.tabIndex=-1;
+    if(k>=2)field.inputMode='decimal';
+    if(k===3&&!row[k]){field.value='';field.placeholder='0';row[k]=null;}
+    field.oninput=()=>{
+     const v=field.value.trim().replace(',','.');
+     row[k]=k<2?field.value:/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(v)?Number(v):null;
+     refresh();
+    };
+   }
+  }
+  body.append(total);refresh();
+  el('small','Сохранится черновик КП. План и выполнение подтверждаются отдельно.',body);
+  button('Сохранить черновик и вернуться',()=>{
+   if(draft.simple.some(row=>row[3]==null)||!review()?.total)throw Error('Укажите цену работ для заказчика.');
+   saveQuote();d.close();
+  }).dataset.savePlan='';
+  const links=el('div','',body);
+  button('Полное КП',()=>{delete d.dataset.stagePrice;select('quote');},links);
+  button('Отмена',()=>d.close(),links);
  }
  function renderQuote(){
   el('h3','Просчёт и коммерческие предложения',body);
@@ -1525,10 +1641,12 @@ function open(ctx,initial){
   }
   el('small','Необязательные условия для клиентского КП. Не меняют график работ, оплаты и начисления.',body);
   el('small','Черновик сохраняется только в этом заказе и не меняет зафиксированное КП.',body);
-  button('Сохранить черновик',()=>{
-   model.quote(lines,{project:current().name,version:'черновик',mode:draft.mode,vat:draft.vat});
+  button(ctx.fromProgress?'Сохранить черновик и вернуться':'Сохранить черновик',()=>{
+   const q=model.quote(lines,{project:current().name,version:'черновик',mode:draft.mode,vat:draft.vat});
+   if(ctx.fromProgress&&q.total<=0)throw Error('Укажите цену работ для заказчика.');
    quoteVolume({rows:lines,mode:draft.mode});
    saveQuote();status.textContent='Черновик сохранён';
+   if(ctx.fromProgress)d.close();
   });
   const approvedHistory=fold(body,'Сохранённые редакции КП');
   const drawVersions=()=>{
@@ -1632,6 +1750,7 @@ function open(ctx,initial){
   const documentType=el('select','',el('label','Документ PDF',body));
   documentType.setAttribute('aria-label','Документ PDF');
   labels.forEach((name,i)=>documentType.add(new Option(i===0?'КП заказчику':name,String(i))));
+  if(ctx.consoleAction==='supply')documentType.value='3';
   const packetOption=new Option('Комплект · 7 PDF и ZIP','packet');
   if(packet)documentType.add(packetOption);
   const note=el('p','',body);note.className='ot-document-note';
@@ -1776,7 +1895,7 @@ function open(ctx,initial){
   try{finishPricing();}catch(e){alert(e.message);}
   finally{clearPreview();d.remove();ctx.close?.();}
  };
- try{render();document.body.append(d);d.showModal();return d;}
+ try{if(firstPlan)renderStagePrice();else render();document.body.append(d);d.showModal();return d;}
  catch(e){d.remove();throw e;}
 }
 root.OtOrderPlanningUI={open,productionPanel,materialsDraftPanel};
