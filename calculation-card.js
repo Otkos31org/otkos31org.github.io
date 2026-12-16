@@ -163,8 +163,14 @@ window.otCalculationCard=function otCalculationCard(host,{order,offer,spec,sills
  const copy=(p,label,get)=>{
   const status=el(p,'small');status.setAttribute('role','status');
   const b=button(p,label,async()=>{
-   try{await navigator.clipboard.writeText(get());status.textContent='Скопировано';}
-   catch{status.textContent='Не удалось скопировать. Выделите текст вручную.';}
+   let text;
+   try{text=get();}catch(e){status.textContent=e.message||'Проверьте расчёт.';return;}
+   try{await navigator.clipboard.writeText(text);status.textContent='Скопировано';}
+   catch{
+    status.textContent='Скопируйте выделенный текст.';
+    const field=el(status,'textarea');field.readOnly=true;field.value=text;
+    field.setAttribute('aria-label','Текст для копирования');field.select();
+   }
   });b.className='cc-link';return b;
  };
  function gate(){
@@ -180,6 +186,21 @@ window.otCalculationCard=function otCalculationCard(host,{order,offer,spec,sills
   if(tab!=='calculation')allow.checked=false;
   else if(key)select(key);
   gate();
+ };
+ // The focused console opens the same editable draft directly. A user can lock
+ // it again. The full breakdown retains its original opt-in and explicit Save.
+ host.r04Show=(view,previous)=>{
+  if(host.dataset.dirty==='true')return;
+  for(const block of host.querySelectorAll('.r04-one-trip')){
+   const price=block.querySelector('.cc-fields label:last-child input');
+   price.setAttribute('aria-label',view==='costs'?'Сумма, ₽ · '+block.querySelector('.cc-pair span').textContent:price.dataset.unitLabel);
+  }
+  if(editable&&(view!==previous||!host.dataset.r04View)){
+   if(['materials','costs'].includes(view))allow.checked=true;
+   else if(['materials','costs'].includes(previous))allow.checked=false;
+   host.dataset.r04View=view;
+   gate();
+  }
  };
  const metres=spec?model.measurementVolume(spec):null;
  const sillLength=sills?.reduce((n,s)=>n+s.length*s.count/1000,0);
@@ -209,12 +230,36 @@ window.otCalculationCard=function otCalculationCard(host,{order,offer,spec,sills
   lineSums.push({sum,row});
   if(!canWrite){el(item,'small',num(qty)+' '+unit+' × '+rub(price));return;}
   const grid=el(item,'div',null,'cc-fields');
-  for(const [col,label] of [[2,'Кол-во, '+unit],[3,kind==='labour'?'Ставка, ₽':'Цена, ₽']]){
+  // A single transport service has the same amount and unit price. Keep
+  // both original inputs for multi-trip estimates and explicit itemisation.
+  const singleTrip=kind==='transport'&&qty===1;
+  if(singleTrip&&!locked){
+   const expand=el(item,'button','Указать количество','r04-trip-toggle');
+   expand.type='button';expand.setAttribute('aria-expanded','false');
+   expand.onclick=()=>{
+    item.classList.remove('r04-one-trip');expand.hidden=true;
+    expand.setAttribute('aria-expanded','true');
+    grid.lastElementChild.querySelector('input').setAttribute('aria-label',priceName+' · '+name);
+    grid.querySelector('input').focus();
+   };
+  }
+  if(singleTrip)item.classList.add('r04-one-trip');
+  const linearUnit=/^(?:м|пм|мп|погм|погонныйметр)$/iu.test(unit.replace(/[.\s/-]/g,''));
+  const qtyName=(kind==='quote'?'Объём':kind==='labour'&&linearUnit?'Метраж':'Количество')+', '+unit;
+  const priceName=(kind==='labour'?'Зарплата':'Цена')+', ₽/'+unit;
+  for(const [col,label] of [[2,qtyName],[3,priceName]]){
    const wrap=el(grid,'label',label);
+   if(singleTrip&&col===3){
+    el(wrap,'span','Сумма, ₽','r04-trip-price');
+    wrap.firstChild.remove();
+    el(wrap,'span',label,'r04-unit-price');
+   }
    const input=el(wrap,'input');
    input.inputMode='decimal';input.value=String(row[col]).replace('.',',');
    input.dataset.ccField=kind+'-'+index+'-'+col;
-   if(locked&&col===2){input.readOnly=true;wrap.append('Из замера или сметы');continue;}
+   input.setAttribute('aria-label',(kind==='labour'&&col===3?'Ставка, ₽/'+unit:label)+' · '+name);
+   if(singleTrip&&col===3)input.dataset.unitLabel=input.getAttribute('aria-label');
+   if(locked&&col===2){input.readOnly=true;wrap.className='cc-derived';input.title='Из замера или сметы';continue;}
    fields.push({input,row,col,name,kind});
   }
  }
@@ -234,6 +279,15 @@ window.otCalculationCard=function otCalculationCard(host,{order,offer,spec,sills
   if(!quoteText||!report.textContent)throw Error();
   return quoteText+'\n\n'+report.innerText;
  });
+ // A working copy can be exported before saving. Keep the approved quote intact.
+ const directQuote=el(quote.body,'div',null,'r04-quote-total');
+ const vatLine=el(directQuote,'small'),gross=el(directQuote,'strong');
+ let exportQuote=null;
+ const excel=copy(directQuote,'Копировать в Excel',()=>window.OtCalcPacket.excel(order,exportQuote,order.name,currentSource.textContent));
+ excel.dataset.r04Excel='';
+ const openCommission=editable?openEditor(costs.body,'Редактировать комиссии','commission'):null;
+ if(openCommission)openCommission.className+=' r04-commission';
+ const costEnd=el(costs.body,'strong',null,'r04-cost-total');
  let source=null,sourceError='';
  try{source=sourceFor(work);}catch(error){sourceError=error.message;}
  const variant=source&&!imported?variantFor(work):null;
@@ -247,7 +301,19 @@ window.otCalculationCard=function otCalculationCard(host,{order,offer,spec,sills
   rows.extras=rows.extras.filter(r=>!isTransport(r));
   return rows;
  }
- for(const [id,rows] of Object.entries(displayGroups(source))){
+ const groups=displayGroups(source);
+ if(integratedMeasurements){
+  const supply=el(host,'section',null,'vc-hub');
+  supply.id='oc-supply';supply.hidden=true;supply.r04Materials=groups.materials;
+  el(supply,'h2','Закупки');
+  el(supply,'small',groups.materials.length?'План потребности. Получение и оплата учитываются отдельно на складе.':'В плане нет материалов.');
+  for(const row of groups.materials){
+   const item=el(supply,'div',null,'cc-item');
+   metric(item,row.name).textContent=rub(row.amount/100);
+   el(item,'small',row.unit==='сумма'?'Количество не указано':num(row.qty)+' '+row.unit+' × '+rub(row.price));
+  }
+ }
+ for(const [id,rows] of Object.entries(groups)){
   const panel=panels[id];
   if(integratedMeasurements&&id==='materials'&&rows.some(row=>row.qty>0))
    openEditor(materials.body,'Заявка поставщику','supply');
@@ -311,6 +377,19 @@ window.otCalculationCard=function otCalculationCard(host,{order,offer,spec,sills
  const apply=el(buttons,'button','Сохранить изменения');
  for(const b of [cancel,apply])b.type='button';
  cancel.onclick=reset;
+ // Export the same in-memory draft the owner is looking at, never a second journal.
+ host.readDraft=()=>{
+  if(fields.some(f=>f.input.getAttribute('aria-invalid')==='true')||host.dataset.dirty==='true'&&!changes)return null;
+  const lines=[];
+  for(const w of spec?.rows||[])lines.push((w.name||'Проём')+' · '+otCalculationCard.describeWindow(w)+' · '+w.count+' шт.');
+  for(const s of sills||[])lines.push((s.label||'Подоконник')+' · '+s.length+' × '+s.depth+' мм · '+s.count+' шт.');
+  const costs=lineSums.filter(({sum})=>sum.closest('[data-cost-group]'));
+  if(costs.length)lines.push('План затрат');
+  for(const {row:[name,unit,qty,price],sum} of costs)lines.push(name+' · '+num(qty)+' '+unit+' × '+rub(price)+' = '+sum.textContent);
+  if(quoteText)lines.push(currentSource.textContent,quoteText);
+  for(const n of deductions.children)lines.push([...n.children].map(c=>c.textContent).join(' · '));
+  return lines.join('\n');
+ };
  let changes=null;
  function refresh(){
   changes=null;apply.disabled=true;
@@ -348,6 +427,9 @@ window.otCalculationCard=function otCalculationCard(host,{order,offer,spec,sills
   for(const p of [bar,legend,deductions])p.replaceChildren();
   if(sourceStatus)sourceStatus.textContent=window.OtFullReviewImport.freshness(work).label;
   planned.textContent='—';quoteText='';
+  gross.textContent=costEnd.textContent='—';exportQuote=null;excel.disabled=true;
+  vatLine.textContent='';
+  directQuote.hidden=!hasDraft&&!offer;
   comparison.textContent='';
   warning.textContent='';
   quoteVolume.textContent='';
@@ -386,13 +468,21 @@ window.otCalculationCard=function otCalculationCard(host,{order,offer,spec,sills
    amount.textContent=rub(income);
    [rub(cost),rub(profit),pct(result?.margin)].forEach((v,i)=>totals[i].textContent=v);
    summary(q,details,by,current);calcCopy.disabled=!q;
+   costEnd.textContent=planned.textContent;
+   if(q){
+    exportQuote=q;
+    vatLine.textContent=q.vat?'В том числе НДС '+rub(result?.vat):'Без НДС';
+    gross.textContent=rub(income);
+    excel.disabled=false;
+   }
    if(quoteCopy)quoteCopy.disabled=!q;
    const mode=q?.mode==='extended'?'Расширенное КП':'Простое КП';
    quoteVolume.textContent=q?mode+(linear?' · '+num(linear)+' п.м. в строках КП':'')+'. Цены и объёмы КП не меняют замеры.':'Добавьте позиции КП.';
    for(const [id,panel] of Object.entries(panels))panel.value.textContent=rub(by(id));
    for(const [id,subtotal] of Object.entries(subtotals))subtotal.textContent=panels[id].value.textContent;
    if(!q||cost===null)warning.textContent=!q&&cost===null?'Начните с замеров или добавьте позиции КП.':!q?'Без КП прибыль и комиссии не рассчитаны.':'Без сметы прибыль не рассчитана.';
-   Object.assign(preview,{revenue:income??null,cost,planned:details.full??null,profit:profit??null,margin:result?.margin??null});
+   Object.assign(preview,{revenue:income??null,cost,planned:details.full??null,profit:profit??null,margin:result?.margin??null,
+    measured:details.measured,linear:details.linear,materials:by('materials'),labour:by('labour')});
    const delta=saved?.profit!=null&&profit!=null?Math.round((profit-saved.profit)*100)/100:null;
    for(const node of indicators.slice(-2))node.parentElement.hidden=!offer||(!draftActive&&!changed.length);
    [paid.metres?num(paid.metres):'—',measured?num(measured):'—',paid.metres?rub(income/paid.metres):'—',measured&&cost!=null?rub(cost/measured):'—',pct(result?.margin),rub(saved?.profit),rub(delta)].forEach((v,i)=>indicators[i].textContent=v);
@@ -439,4 +529,202 @@ window.otCalculationCard.describeWindow=window.otDescribeWindow=function(w){
   const length=hasSize(p.length)?p.length:'—',depth=hasSize(p.depth)?p.depth:'—';
   return (p.side||'Деталь')+' '+length+' × '+depth+' мм';
  }).join(' · ')||'См. замер';
+};
+
+// Reuse the live map and its selection. The full editor stays available for
+// stock, settings and print. Never hide notices about unplaced parts or shortages.
+window.otCalculationCard.cutOverview=function(dialog){
+ const overview=dialog.querySelector('.cut-index');
+ if(!overview)return;
+ const open=document.createElement('button');
+ open.type='button';open.className='r04-cut-open';
+ open.textContent='Открыть раскрой и эскизы';
+ const header=dialog.querySelector('h3');
+ const restore=()=>{
+  dialog.classList.remove('r04-cut-brief');
+  open.remove();
+  dialog.removeEventListener('click',choose,true);
+ };
+ function choose(event){
+  if(event.target.closest('[data-sheet-index]'))restore();
+ }
+ open.onclick=()=>{
+  restore();
+  const first=dialog.querySelector('.cut-thumbs button[aria-current=true]');
+  first?.focus({preventScroll:true});
+  first?.scrollIntoView({block:'center'});
+ };
+ dialog.classList.add('r04-cut-brief');
+ dialog.addEventListener('click',choose,true);
+ // The map host can be remounted when switching format. Keep the action
+ // outside it so there is always a way back to detailed settings.
+ const map=overview.closest('[data-cut-map]');
+ const container=map?.closest('dialog > *');
+ (container||header).after(open);
+ header.tabIndex=-1;header.focus({preventScroll:true});dialog.scrollTop=0;
+};
+
+window.otCalculationCard.factMode=function(host,add){
+ const mode={fields:[],cumulative:false};
+ const panel=host.closest('#oc-progress');
+ if(panel){
+  const guide=panel.querySelector('.r04-progress-guide');
+  const controls=add(host,'div');controls.className='r04-fact-mode';
+  controls.setAttribute('role','group');controls.setAttribute('aria-label','Способ ввода факта');
+  const period=add(controls,'button','За период'),total=add(controls,'button','Накопительно');
+  period.type=total.type='button';
+  const setMode=cumulative=>{
+   if(mode.cumulative===cumulative)return;
+   if(mode.fields.some(({input})=>input.value||input.validity.badInput)&&
+      !confirm('Очистить введённый факт и сменить способ ввода? Проведённые этапы сохранятся.'))return;
+   mode.cumulative=cumulative;
+   for(const {input,apply} of mode.fields){input.value='';apply(cumulative);}
+   for(const out of host.querySelectorAll('.r04-facts output')){out.textContent='';delete out.dataset.error;}
+   period.setAttribute('aria-pressed',String(!cumulative));total.setAttribute('aria-pressed',String(cumulative));
+   guide.textContent=cumulative?'Укажите итог с начала работ. В этап попадет только разница с уже выполненным объёмом.':'Факт за период. Расход и выплату укажите при подтверждении этапа.';
+  };
+  period.setAttribute('aria-pressed','true');total.setAttribute('aria-pressed','false');
+  period.onclick=()=>setMode(false);total.onclick=()=>setMode(true);
+ }
+ return mode;
+};
+
+// R04 manual readings are temporary, keyed by the actual order object. They
+// are included in an explicit text copy only, never persisted or posted.
+(()=>{
+ const readings=new WeakMap();
+ const parse=(raw,precision)=>{
+  const s=raw.trim().replace(',','.');
+  if(!s)return null;
+  if(!/^\d+(?:\.\d+)?$/.test(s)||(s.split('.')[1]?.length||0)>precision)return NaN;
+  const n=Number(s),scale=10**precision;
+  const units=Math.round(n*scale);
+  if(!Number.isSafeInteger(units)||units/scale!==n)return NaN;
+  return precision===2?units:n;
+ };
+ const money=n=>Number.isSafeInteger(n)?(n/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽':'—';
+ const valid=entry=>entry.fields.every(([,places],i)=>!Number.isNaN(parse(entry.values[i],places)));
+ const entered=entry=>entry.values.some(v=>v.trim());
+ window.otCalculationCard.readChecks=order=>{
+  const result=[];
+  for(const entry of readings.get(order)?.values()||[]){
+   if(!entered(entry))continue;
+   if(!valid(entry))throw Error('Проверьте черновик · '+entry.title);
+   result.push(entry.title+' · вручную, без проведения');
+   entry.fields.forEach(([label],i)=>result.push(label+' · '+(entry.values[i].trim()||'Нет данных')));
+  }
+  return result.join('\n');
+ };
+ window.otCalculationCard.checkPanel=({host,order,add,row,index,drawTable})=>{
+  const finance=!row;
+  const key=finance?'finance':JSON.stringify([index,row.name,row.unit]);
+  const entries=readings.get(order)||new Map();
+  readings.set(order,entries);
+  if(!entries.has(key)){
+   const fields=finance?[['Получено от заказчика, ₽',2],['Возвращено заказчику, ₽',2],
+    ['Фактически признанная выручка, ₽',2],['Полная фактическая себестоимость, ₽',2]]:
+    [['Получено фактически'+(row.unit==='сумма'?'':', '+row.unit),6],['Оплачено поставщику, ₽',2]];
+   entries.set(key,{fields,title:finance?'Финансы':'Закупки · '+row.name,values:fields.map(()=> '')});
+  }
+  const entry=entries.get(key);
+  const group=add(host,'div',null,'r04-source');
+  group.setAttribute('role','group');group.setAttribute('aria-label','Источник данных');
+  const ledger=add(group,'button',finance?'Журнал':'Общий склад');
+  const manual=add(group,'button','Вручную');
+  ledger.type=manual.type='button';
+  const form=add(host,'section',null,'r04-check');
+  add(form,'small','Черновик без записи в журнал. Скопируйте до сохранения заказа или перезагрузки.');
+  const fields=[],values=[];
+  function pair(label){
+   const pair=add(form,'div',null,'oc-r04-pair');
+   add(pair,'span',label);
+   return add(pair,'strong','—');
+  }
+  let net,due,profit,base=null;
+  entry.fields.forEach(([title,precision],i)=>{
+   const label=add(form,'label',title);
+   const input=add(label,'input',null,'oc-r04-box');
+   input.inputMode='decimal';input.autocomplete='off';input.placeholder='Нет данных';
+   input.value=entry.values[i];input.dataset.reading=String(i);
+   fields.push(input);
+   if(finance&&i===1){
+    net=pair('Чистые поступления');
+    try{base=window.OtOrderPlanning.draftQuote(order)?.total??null;}catch{}
+    due=pair('Мне должны по сумме черновика');
+   }
+  });
+  if(finance){
+   const result=add(form,'div',null,'oc-r04-result');
+   add(result,'span','Фактическая прибыль до налогов');
+   profit=add(result,'strong','Не установлена');
+  }
+  const error=add(form,'small');error.setAttribute('role','status');
+  const reset=add(form,'button','Очистить поля','oc-r04-action');reset.type='button';
+  const update=()=>{
+   fields.forEach((f,i)=>{
+    entry.values[i]=f.value;
+    values[i]=parse(f.value,entry.fields[i][1]);
+    f.setAttribute('aria-invalid',String(Number.isNaN(values[i])));
+   });
+   const bad=values.findIndex(Number.isNaN);
+   error.textContent=bad<0?'':entry.fields[bad][1]===2?'Укажите неотрицательную сумму с точностью до копейки.':'Укажите неотрицательное количество, до 6 знаков после запятой.';
+   if(finance){
+    const [received,refund,revenue,cost]=values;
+    const cash=[received,refund].every(Number.isFinite)?received-refund:null;
+    const actual=[revenue,cost].every(Number.isFinite)?revenue-cost:null;
+    net.textContent=money(cash);
+    const balance=cash===null||base===null?null:Math.round(base*100)-cash;
+    due.previousElementSibling.textContent=balance<0?'Аванс по сумме черновика':'Мне должны по сумме черновика';
+    due.textContent=money(balance===null?null:Math.abs(balance));
+    profit.textContent=actual===null?'Не установлена':money(actual);
+    profit.className=actual>0?'gain':actual<0?'loss':'';
+   }
+   reset.disabled=!entry.values.some(Boolean);
+   manual.textContent=entered(entry)?'Вручную · есть ввод':'Вручную';
+   if(!form.hidden)drawTable?.(entries);
+  };
+  form.oninput=update;
+  reset.onclick=()=>{fields.forEach(f=>f.value='');update();fields[0].focus();};
+  function show(on){
+   if(row)entries.manualSupply=on;
+   else entry.manual=on;
+   ledger.setAttribute('aria-pressed',String(!on));manual.setAttribute('aria-pressed',String(on));
+   host.classList.toggle('r04-manual',on);
+   form.hidden=!on;
+   if(on)group.after(form);else form.remove();
+   if(!on)drawTable?.(null);
+   update();
+  }
+  ledger.onclick=()=>show(false);manual.onclick=()=>show(true);
+  show(finance?!!entry.manual:!!entries.manualSupply);
+ };
+})();
+
+window.otCalculationCard.progressDelta=function(fields,cumulative,fmt,remaining,difference){
+  const ids=[];let volume=null;
+  let entered=null;
+  for(const {input,available,unit,done,total} of fields){
+   const value=input.valueAsNumber;
+   const noise=available?0:Math.min(1e-8,4*Number.EPSILON*Math.max(1,done,total));
+   const min=cumulative?done:0,max=cumulative?total:Number(input.max);
+   if(input.validity.badInput||input.value!==''&&(!Number.isFinite(value)||value<0||
+      value<min-noise||value>max+noise||(!cumulative&&value===0)||
+      (available&&!Number.isSafeInteger(value)))){
+    input.setAttribute('aria-invalid','true');
+    const range=cumulative?'итог от '+fmt(done):available?'целое количество от 1':'объём больше нуля';
+    throw Error('Укажите '+range+' до '+fmt(max)+' '+unit);
+   }
+   if(!input.value)continue;
+   entered=input;
+   // An accumulated reading is never itself a new wage or material issue.
+   if(cumulative&&value<=done+noise)continue;
+   const delta=cumulative?difference(Math.min(value,total),done):value;
+   if(available)for(const opening of available.slice(0,delta))ids.push(opening.id);
+   else volume=Math.min(delta,remaining);
+  }
+  if(cumulative&&!ids.length&&volume==null){
+   if(entered)entered.setAttribute('aria-invalid','true');
+   throw Error(entered?'Этот объём уже учтён. Укажите новый итог.':'Укажите выполненный объём с начала работ.');
+  }
+  return {ids,volume};
 };
