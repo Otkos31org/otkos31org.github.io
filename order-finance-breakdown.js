@@ -111,6 +111,65 @@ function hasStageId(row){
 function isStageWage(row){
  return row?.kind==='salaryPlan' && hasStageId(row);
 }
+// A posted stage belongs only to a sale in its own order. A label, amount
+// or crew is not evidence that an unlinked legacy row belongs to that sale.
+function unlinkedStages(entries){
+ const works=new Set(entries.filter(t=>t?.kind==='accrual'&&validStageId(t.id)).map(t=>workKey(t.orderId,t.id)));
+ return entries.filter(t=>isStageWage(t)&&t.done===true&&
+  (!validStageId(t.workId)||!works.has(workKey(t.orderId,t.workId))));
+}
+function crewNameConflict(entries,orderId,person){
+ const ids=new Set();
+ for(const t of entries){
+  if(!isStageWage(t)||!t.done||t.person!==person||String(t.orderId)!==String(orderId)||!validStageId(t.brigadeId))continue;
+  ids.add(String(t.brigadeId));
+  if(ids.size>1)return true;
+ }
+ return false;
+}
+// A cash movement without a stage reference identifies only a name, not
+// one of the historical crews under that name. Keep the original receipt.
+function ambiguousCrewPayments(entries,settled){
+ return entries.filter(t=>t?.kind==='salaryPay'&&settled(t)&&!validStageId(t.stageWageIdV1)&&
+  crewNameConflict(entries,t.orderId,t.brigadePayTo||t.person));
+}
+// Only a valid stage link identifies a historical crew for a cash receipt.
+// Preserve name-based legacy accounting where the name is unambiguous,
+// but separate reused names by stable crew ID within the same order.
+function crewPaymentIdentity(entries){
+ const nameKey=t=>workKey(t.orderId,t.brigadePayTo||t.person);
+ const ids=new Map(),wages=new Map();
+ for(const t of entries){
+  if(!isStageWage(t)||!t.done)continue;
+  if(validStageId(t.id))wages.set(workKey(t.orderId,t.id),t);
+  if(!validStageId(t.brigadeId))continue;
+  const k=nameKey(t);
+  if(!ids.has(k))ids.set(k,new Set());
+  ids.get(k).add(String(t.brigadeId));
+ }
+ const conflict=t=>(ids.get(nameKey(t))?.size||0)>1;
+ const owner=t=>{
+  if(t.kind==='salaryPlan')return t;
+  if(t.kind!=='salaryPay'||!validStageId(t.stageWageIdV1))return null;
+  const w=wages.get(workKey(t.orderId,t.stageWageIdV1));
+  return w&&w.id===t.stageWageIdV1&&w.person===(t.brigadePayTo||t.person)?w:null;
+ };
+ const key=t=>{
+  const w=owner(t);
+  return JSON.stringify([String(t.orderId),t.brigadePayTo||t.person,
+   conflict(t)&&validStageId(w?.brigadeId)?String(w.brigadeId):null]);
+ };
+ const unresolved=t=>conflict(t)&&t.kind==='salaryPay'&&!validStageId(owner(t)?.brigadeId);
+ return {key,conflict,owner,unresolved};
+}
+function stageSplitConflict(work,wage){
+ if(!isStageWage(wage)||!work?.brigadeMembers?.length||!['equal','shares','manual'].includes(work.brigadeSplitMode))return false;
+ if(work.wageRecipient&&work.wageRecipient!==wage.person)return true;
+ if(work.brigadeId!=null&&wage.brigadeId!=null&&String(work.brigadeId)!==String(wage.brigadeId))return true;
+ const members=wage.brigadeMembers;
+ return Array.isArray(members)&&(members.length!==work.brigadeMembers.length||
+  work.brigadeMembers.some(name=>!members.includes(name)));
+}
 function isStageIssue(row){
  return row?.kind==='stockOut' && row.done===true && hasStageId(row);
 }
@@ -242,6 +301,16 @@ function validateBackupStages(entries){
     throw Error('Проверьте дату этапа. Монтаж не может быть раньше выдачи детали.');
   }
  }
+ // Old returns may only have returnOf. Explicit work and stage links must
+ // agree with that issue, including when its execution has been reversed.
+ const issues=new Map(movements.map(t=>[workKey(t.orderId,t.id),t]));
+ for(const row of entries){
+  if(row?.kind!=='stockReturn'||row.done!==true)continue;
+  const issue=issues.get(workKey(row.orderId,row.returnOf));
+  if(issue&&['workId','stageId'].some(field=>row[field]!=null&&
+     (!validStageId(row[field])||String(row[field])!==String(issue[field]))))
+   throw Error('Возврат не соответствует списанию этапа: '+row.id);
+ }
  // Use the effective plan, including adjustments and any manual remainder.
  // Performed alone is capped at the plan and would hide excess postings.
  for(const key of new Set([...stages.values()].map(s=>s.key))){
@@ -331,5 +400,5 @@ function historicalPaidWorks(rows=[]){
  }
  return {count:ids.size,cents,requiresReconciliation:ids.size>0};
 }
-root.OtOrderFinanceBreakdown={historicalPaidWorks,historicalPayments,breakdown,previewJournal,perMetre,workKey,isStageWage,isStageIssue,autoWageOrigin,isStageWageBudget,isAutomaticWageDraft,stageWageBudget,workProgress,validateBackupStages,plannedCents,ledgerMetres,actualJournal};
+root.OtOrderFinanceBreakdown={historicalPaidWorks,historicalPayments,breakdown,previewJournal,perMetre,workKey,isStageWage,unlinkedStages,crewNameConflict,ambiguousCrewPayments,crewPaymentIdentity,stageSplitConflict,isStageIssue,autoWageOrigin,isStageWageBudget,isAutomaticWageDraft,stageWageBudget,workProgress,validateBackupStages,plannedCents,ledgerMetres,actualJournal};
 })(globalThis);

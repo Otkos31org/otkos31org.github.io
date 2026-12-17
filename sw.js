@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.49.1-389f62a994ed7f8d';
+const CACHE='otkos31-test-v127-preview31.50.14-38af981fb2d508fd';
 const ASSETS=[
  [
   "./",
-  "sha256-6geHoWLjbuAYCvbhK2/dJXHAEmyRZLReM3bGJj9I8dw="
+  "sha256-U5P9CV8GOWONxxdDGtdNyqUHVPKhPfqLtBssGShJZRo="
  ],
  [
   "icon-512.png",
@@ -74,7 +74,7 @@ const ASSETS=[
  ],
  [
   "brigade-stage.js",
-  "sha256-5BiYROlEiup3yOeoYWX3yaQxnbMyZyYTrY4ViQirAdI="
+  "sha256-cRd6quDlxqFKAS6BV0UK3hpPJWdCNX/PyOGQV4V0M+o="
  ],
  [
   "material-usage-plan.js",
@@ -82,7 +82,7 @@ const ASSETS=[
  ],
  [
   "brigade-card.js",
-  "sha256-rrzAOUJGl5cxUG4rVnG6Da2k0JefZk/5gVXGLfVRdpg="
+  "sha256-c63JyTIGRxyqqKDTC34eSaGb3HzfLuTt96ucLHcd8N0="
  ],
  [
   "cutting-stock.js",
@@ -122,7 +122,7 @@ const ASSETS=[
  ],
  [
   "project-window-types-ui.js",
-  "sha256-3KvsMhateBUGvET/e6jPdczrdU9tmB32vF82C9W59EA="
+  "sha256-imAxx9PddglHF4E7cPW2cdDEZgKKFiGy7lNDRxggB3E="
  ],
  [
   "opening-kit.js",
@@ -134,7 +134,7 @@ const ASSETS=[
  ],
  [
   "work-analytics.js",
-  "sha256-fO3WorgD9rYctlTYpzhSZDaWSag/phTW2LbhnzmUei0="
+  "sha256-9QY9LZsFcUEHdEoLqTsui3J8SY1Mh2b0FKj/F+vhm6k="
  ],
  [
   "estimate-pricing.js",
@@ -154,7 +154,7 @@ const ASSETS=[
  ],
  [
   "calculation-packet.js",
-  "sha256-nxx6cMEDl1fAQaYqfaPpB5PaUFeC95gX9qM6zestWx8="
+  "sha256-xWp2ps7b04ROrRHjcm3f2YJO6YgdNoNNRcRiCWMxOg0="
  ],
  [
   "window-sketch-document.js",
@@ -170,7 +170,7 @@ const ASSETS=[
  ],
  [
   "calculation-card.js",
-  "sha256-b/gNrqZX9NHFWFcuyIpElBptjRZlG9Xaqmdk8w/7Lts="
+  "sha256-TqEFvW2H7Raapo638IsBPpvkYQVMsyuW1h0pC04inV0="
  ],
  [
   "order-photos.js",
@@ -190,11 +190,11 @@ const ASSETS=[
  ],
  [
   "order-finance-breakdown.js",
-  "sha256-5eQy+LV/dR9ATh+7GCkKXbMbL1Ruo1AYP4RBadPhTUE="
+  "sha256-abOecwDVMpP4qh4/Hj2Zrm3OPQJEhNznXTXDoXfQRWk="
  ],
  [
   "constructor-journal.js",
-  "sha256-HAnWNoHGKJAhvszG5frt5ZtP6M6GWmdbFfUohSOKIkw="
+  "sha256-7RPRkF3KvDu3N3q4+YwKtmWKNQdDdd29XV/B1aPbZ/M="
  ],
  [
   "ua-measurements.js",
@@ -291,7 +291,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  }
 })()));
 self.addEventListener('message',e=>{
- if(e.data==='OT_QUERY_DATA_SCHEMA')e.ports[0]?.postMessage({schema:10});
+ if(e.data==='OT_QUERY_DATA_SCHEMA')e.ports[0]?.postMessage({schema:11});
  if(e.data==='ACTIVATE_UPDATE')e.waitUntil(self.skipWaiting());
 });
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
