@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.50.39-730ef8a2abd94d0b';
+const CACHE='otkos31-test-v127-preview31.50.42-d06b966bd535c5b8';
 const ASSETS=[
  [
   "./",
-  "sha256-23WG/pLR9iERWlv+jwBL2bmksTakIAFdJPeeFnHCnQc="
+  "sha256-h750lK8+e7owERg0oOVTVTbkQvC+HevD8udWeEH472w="
  ],
  [
   "icon-512.png",
@@ -130,7 +130,7 @@ const ASSETS=[
  ],
  [
   "opening-kit-ui.js",
-  "sha256-0I4BEJQjeI8OqknwAJjbt50XBvd8HOtpc/oGa/jFcBc="
+  "sha256-IEJMaIJvkeca8pGmnjfrYldHvFRNuxrwnerMXSLxb04="
  ],
  [
   "work-analytics.js",
@@ -162,15 +162,15 @@ const ASSETS=[
  ],
  [
   "r05-quote.js",
-  "sha256-PaXyASyHLrGEm+8qP2ZU9yIvKatDIvfFS6wbrQyd9WM="
+  "sha256-oEo1h9EG2s3yBMVa9wO5yOia460NUK/DRW7FwE+Pr3A="
  ],
  [
   "r05-calculator.js",
-  "sha256-TiIt1GDcNeOrApxi+ZAVM53keMDnfaUy03Qqao8YHzA="
+  "sha256-ufnUzl8sVHyCisXq7nVxShQoO1mYK1ZPwftAypIVNQw="
  ],
  [
   "order-planning-ui.js",
-  "sha256-HCWI5S/LLhSJGSvYse0sDrJ3w6FT7aoK71YvqE57yek="
+  "sha256-qZpfJ7R99gJqHzk3rKjlCsLtC97WLBdhzuvv0oF3Wvg="
  ],
  [
   "calculation-packet.js",
@@ -190,7 +190,7 @@ const ASSETS=[
  ],
  [
   "calculation-card.js",
-  "sha256-X28Thh3nwnjDrQYlAyEDtIweGhZvZ+1c9RZ//yxAKxo="
+  "sha256-UH+9qExcJHcNqC/1Q8VUuvl1vYXoGV0RA3btN95Ov5U="
  ],
  [
   "order-photos.js",
@@ -258,11 +258,11 @@ const ASSETS=[
  ],
  [
   "mobile-ux-orders.js",
-  "sha256-3+9EYVaAdAvfxXPvje84lxB3Ka3xUoaqqyqygLZx9to="
+  "sha256-rmOISNnEYPUd9oZh5Bd1MO80Qgj+FkOHKyM1D1bTYHU="
  ],
  [
   "pwa-update.js",
-  "sha256-i+hJiw5JsGm6jZ00jhOjpKrXz6xz7/23mRUafuSLu8A="
+  "sha256-Hj6mhfn2cnO7wNQfnbOyVceEOnuTxplaMzR+y7Iw0J4="
  ]
 ];
 if (self.registration.scope !== "https://otkos31org.github.io/" || self.location.href !== "https://otkos31org.github.io/sw.js") {
@@ -270,15 +270,25 @@ if (self.registration.scope !== "https://otkos31org.github.io/" || self.location
 }
 const ROOT=new URL('./',self.registration.scope).href;
 const URLS=new Set(ASSETS.map(([p])=>new URL(p,ROOT).href));
-async function verified(response, integrity) {
+async function verified(response, integrity, progress) {
  if (!response || !response.ok) throw Error(response ? 'HTTP ' + response.status : 'Нет файла');
- const bytes = await response.clone().arrayBuffer();
+ const copy = response.clone();
+ // Keep slow, progressing downloads alive. The original response stays intact for Cache Storage.
+ const body = progress && copy.body && typeof TransformStream==='function' ? new Response(copy.body.pipeThrough(new TransformStream({
+  transform(chunk,stream) { progress(); stream.enqueue(chunk); }
+ }))) : copy;
+ const bytes = await body.arrayBuffer();
  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
  if ('sha256-' + btoa(String.fromCharCode(...digest)) !== integrity) throw Error('Содержимое отличается от сборки');
  return response;
 }
-async function storeAsset(cache, prior, [path,integrity]) {
+async function storeAsset(cache, prior, [path,integrity], resume) {
  const url = new URL(path,ROOT);
+ // A previous attempt at this exact release may have stopped mid-install.
+ // Never trust a partial cache just because its name matches.
+ if (resume) {
+  try { await verified(await cache.match(url),integrity); return; } catch {}
+ }
  // Reuse only bytes verified against the NEW release, including on an intermittent connection.
  if (prior) {
   let existing;
@@ -288,11 +298,22 @@ async function storeAsset(cache, prior, [path,integrity]) {
  for (let attempt=0;attempt<2;attempt++) {
   const request = new URL(url);
   if (attempt) request.searchParams.set('ot_release',CACHE);
+  const controller = new AbortController();
+  let timer;
+  const progress = () => {
+   clearTimeout(timer);
+   timer = setTimeout(()=>controller.abort(),12000);
+  };
   try {
-   const response = await fetch(request,{cache:'no-store',credentials:'same-origin'});
-   await cache.put(url,await verified(response,integrity));
+   progress();
+   const response = await fetch(request,{cache:'no-store',credentials:'same-origin',signal:controller.signal});
+   progress();
+   await verified(response,integrity,progress);
+   clearTimeout(timer);
+   await cache.put(url,response);
    return;
   } catch (error) { if (attempt) throw Error(path+' — '+error.message); }
+  finally { clearTimeout(timer); }
  }
 }
 self.addEventListener('install',event=>event.waitUntil((async()=>{
@@ -300,9 +321,10 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   const names = await caches.keys();
   const previous = names.filter(name=>name.startsWith('otkos31-test-v') && name!==CACHE).at(-1);
   const prior = previous ? await caches.open(previous) : null;
+  const resume = names.includes(CACHE);
   const cache = await caches.open(CACHE);
   for (let i=0;i<ASSETS.length;i+=4) {
-   await Promise.all(ASSETS.slice(i,i+4).map(asset=>storeAsset(cache,prior,asset)));
+   await Promise.all(ASSETS.slice(i,i+4).map(asset=>storeAsset(cache,prior,asset,resume)));
   }
  } catch (error) {
   const clients = await self.clients.matchAll({type:'window',includeUncontrolled:true});
