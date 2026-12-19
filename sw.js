@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.50.45-1d21fe82cbc83a06';
+const CACHE='otkos31-test-v127-preview31.50.46-8e3c476dd3abf170';
 const ASSETS=[
  [
   "./",
-  "sha256-VdAUSv6lRaNxkEGwzc2Fllj0CAzfSxGun0dcpcbgu7Y="
+  "sha256-IzIyJXN89tXl3X+Pad0990J4b6NQ8ZW+P3WCtqPYS6g="
  ],
  [
   "icon-512.png",
@@ -194,7 +194,7 @@ const ASSETS=[
  ],
  [
   "order-photos.js",
-  "sha256-XVJnG6MrNI3XM0KhGyatwfhc+kd3vkDfR8GJJaTp6bs="
+  "sha256-ywZcJ9WtZYhDW06YFuqQyefVsCNBAXNPUz2c+c3cD0g="
  ],
  [
   "multi-ai-exchange.js",
@@ -262,7 +262,7 @@ const ASSETS=[
  ],
  [
   "pwa-update.js",
-  "sha256-Hj6mhfn2cnO7wNQfnbOyVceEOnuTxplaMzR+y7Iw0J4="
+  "sha256-ooAnDo5MhDj3z+9vmGbtGHq2mnFvsv3EVtTqKqV00dU="
  ]
 ];
 if (self.registration.scope !== "https://otkos31org.github.io/" || self.location.href !== "https://otkos31org.github.io/sw.js") {
