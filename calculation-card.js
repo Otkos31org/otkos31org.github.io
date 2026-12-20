@@ -885,9 +885,11 @@ window.otCalculationCard=function otCalculationCard(host,{order,offer,spec,sills
  }
  for(const f of fields){f.input.defaultValue=f.input.value;f.input.addEventListener('input',()=>{f.resetNorm=false;refresh();});}
  apply.onclick=()=>{
+  delete apply.dataset.saveError;
   refresh();if(!changes||apply.disabled)return;
   try{save(changes);}catch(error){
    delete note.dataset.priceEcho;delete note.dataset.quoteOnly;
+   apply.dataset.saveError=error.message;
    note.textContent=error.message;
    note.scrollIntoView({block:'nearest'});
   }
@@ -909,7 +911,7 @@ window.otCalculationCard.commercialGroup=([name,unit],tag,mode)=>{
  const group=window.OtOrderPlanning.calculationCostGroups({total:0,rows:[{name,amount:0}]}).groups.find(g=>g.rows.length)?.id;
  return group==='materials'?'materials':'other';
 };
-window.otCalculationCard.editable=order=>!!order&&!order.archived&&
+window.otCalculationCard.editable=order=>!!order&&!order.archived&&window.otCalculationCard.pathEditable?.(order.id)!==false&&
  !['Закрыто','Закрыт','Отказ','Отказан','Отказанные'].includes(order.status);
 
 // For irregular groups the table cannot infer a single height, width and depth.
