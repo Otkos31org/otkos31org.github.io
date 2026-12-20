@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.50.46-8e3c476dd3abf170';
+const CACHE='otkos31-test-v127-preview31.50.59-1d3a3ade3bb7240b';
 const ASSETS=[
  [
   "./",
-  "sha256-IzIyJXN89tXl3X+Pad0990J4b6NQ8ZW+P3WCtqPYS6g="
+  "sha256-FFpBtIQrwf/5jc3e1j/boJnHMquy1jaZ9+8gHY6S2Fc="
  ],
  [
   "icon-512.png",
@@ -90,7 +90,7 @@ const ASSETS=[
  ],
  [
   "cutting-engine.js",
-  "sha256-0scUw01lrrmd7k1oMhlEQ9ZtU+PD67XcffwgY7UvI6w="
+  "sha256-vHWV2Pao44swErLv08k+/zjB2QAzdd94DVyZHCd7Kcw="
  ],
  [
   "cutting-map.js",
@@ -146,7 +146,7 @@ const ASSETS=[
  ],
  [
   "order-planning.js",
-  "sha256-nXn6IVqkbGesm0oP7BFcx1r+NwyR1mD+mxfGZ/uIwHs="
+  "sha256-ii3gSctfg3P0qGa3gAHztRIJdYtblr5TGJJHgxJsVnY="
  ],
  [
   "r05-materials.js",
@@ -174,7 +174,7 @@ const ASSETS=[
  ],
  [
   "calculation-packet.js",
-  "sha256-DSLpgOFO6KRzwh1D059U6MFWdw4nK0SyHH1uirIcntk="
+  "sha256-6RCXg+SzC0rpvOsM2LRnPVp0T4rpYkJx7bxaB//7vHc="
  ],
  [
   "window-sketch-document.js",
@@ -253,6 +253,10 @@ const ASSETS=[
   "sha256-CMpDcKjpJfqEUfFb0/Pj2+hPZwP1h8PyG2Vpej9ssDo="
  ],
  [
+  "order-site.js",
+  "sha256-/avfUysuyNNFpDVATZDGMbsgi3j5Lz09LFnXgwLoAVg="
+ ],
+ [
   "mobile-ux-nav.js",
   "sha256-ppgUddIlHBsKTnbFL7gruhavDihzK71Dzau83UuxwVo="
  ],
@@ -262,7 +266,7 @@ const ASSETS=[
  ],
  [
   "pwa-update.js",
-  "sha256-ooAnDo5MhDj3z+9vmGbtGHq2mnFvsv3EVtTqKqV00dU="
+  "sha256-2XxzilUcfNyUl9n2BlDZlMNvzS4vNR01c+v+zAi+E28="
  ]
 ];
 if (self.registration.scope !== "https://otkos31org.github.io/" || self.location.href !== "https://otkos31org.github.io/sw.js") {

@@ -71,23 +71,41 @@
   }
   otWriteStorage(Array.from(entries, ([key,value]) => [storage,key,value]),true);
  }
- window.otRestoreUpdateBackup = () => {
+ function restoreSnapshot(){
+  // Format 2 also removes owned keys absent from the backup. Protect the
+  // complete set, including directories and recovery copies, while queued.
+  const raw=localStorage.getItem(backupKey),before=localStorage.getItem(primary);
+  const entries=new Map(storageKeys(localStorage).map(k=>[k,localStorage.getItem(k)]));
+  return {raw,before,entries};
+ }
+ function checkRestore({raw,before,entries}){
+  if(localStorage.getItem(backupKey)!==raw||localStorage.getItem(primary)!==before)
+   throw Error('Копия или журнал изменились в другой вкладке. Проверьте данные заново.');
+  window.otCheckRestoreBase?.(before);
+  const keys=storageKeys(localStorage);
+  if(keys.length!==entries.size||keys.some(k=>!entries.has(k)||entries.get(k)!==localStorage.getItem(k)))
+   throw Error('Данные изменились во время восстановления. Проверьте их и откройте копию заново.');
+ }
+ window.otRestoreUpdateBackup = (expected,deferReload=false) => {
   try {
-   const raw=localStorage.getItem(backupKey);
-   const before=localStorage.getItem(primary);
-   const details=describe(raw);
+   const snapshot=expected??restoreSnapshot();
+   checkRestore(snapshot);
+   const details=describe(snapshot.raw);
    if(!confirm('Восстановить копию '+details+'?\nЭто может быть копия от более раннего обновления. Последующие изменения будут заменены.'))return false;
-   if(localStorage.getItem(backupKey)!==raw||localStorage.getItem(primary)!==before)
-    throw Error('Копия или журнал изменились в другой вкладке. Проверьте данные заново.');
-   recover();location.reload();return true;
+   checkRestore(snapshot);
+   recover();if(!deferReload)location.reload();return true;
   }catch(error){refreshRestore();alert(error.message);return false;}
  };
  restore.onclick=async()=>{
   if(restore.disabled)return;
   restore.disabled=true;
   try{
-   if(window.otWithJournalLock)await window.otWithJournalLock(window.otRestoreUpdateBackup);
-   else window.otRestoreUpdateBackup();
+   // Anchor the restore to the click, before a queued return can commit.
+   const expected=restoreSnapshot();
+   const apply=()=>window.otRestoreUpdateBackup(expected,true);
+   const saved=window.otWithJournalLock
+    ?await window.otWithJournalLock(apply,()=>checkRestore(expected)):apply();
+   if(saved)location.reload();
   }catch(error){alert(error.message);}
   finally{restore.disabled=false;}
  };
