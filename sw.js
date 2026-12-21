@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.50.70-8167aa038db6ad23';
+const CACHE='otkos31-test-v127-preview31.50.73-2aacff1225297a72';
 const ASSETS=[
  [
   "./",
-  "sha256-B+SKWH7ReeC3SdCFkuqi+2jOCGu+0hPWNFk4L9X3CV8="
+  "sha256-553wUYGNl74cSf/cvfqQID9FCNWCZ6HdNgVpan2fTco="
  ],
  [
   "icon-512.png",
@@ -170,7 +170,7 @@ const ASSETS=[
  ],
  [
   "order-planning-ui.js",
-  "sha256-F6oGTvtfsM5ZVgM0DyH99Ntablql/pQ9nzZVMg4HNfo="
+  "sha256-jpH7If+SrQ60Eryrt0MQgu3XscWAc3ODMM6XhRif3c4="
  ],
  [
   "calculation-packet.js",
@@ -210,7 +210,7 @@ const ASSETS=[
  ],
  [
   "order-finance-breakdown.js",
-  "sha256-ugdzIWWU38LIMhCBsQWGMIzWNNyCrwHI3OAuJNPrd1Y="
+  "sha256-YwHat2tTEvhkmjdYsKmsPS2DtdPnELOy+kpMZe24n6w="
  ],
  [
   "constructor-journal.js",
@@ -254,15 +254,15 @@ const ASSETS=[
  ],
  [
   "order-site.js",
-  "sha256-FFUJ72OgvoVXeZlFNf1nO9abYW49y9HfgOBsCZU3PdI="
+  "sha256-TbyGiJ5c0GV2vQ8g+XOaj/NnOWM8evPQsLPTzWpQmJU="
  ],
  [
   "mobile-ux-nav.js",
-  "sha256-ppgUddIlHBsKTnbFL7gruhavDihzK71Dzau83UuxwVo="
+  "sha256-nMYY/Ch6TruQXg1YJM1fv85T2oWwbuG6fZ0SdL14m2I="
  ],
  [
   "mobile-ux-orders.js",
-  "sha256-rmOISNnEYPUd9oZh5Bd1MO80Qgj+FkOHKyM1D1bTYHU="
+  "sha256-uln4n5nmBQIQy9ane3wiI7uepilKDkr8qvQWPkPI0I0="
  ],
  [
   "pwa-update.js",
