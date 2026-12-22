@@ -1,8 +1,8 @@
-const CACHE='otkos31-test-v127-preview31.50.73-2aacff1225297a72';
+const CACHE='otkos31-test-v127-preview31.50.87-ecbee3382c52bc1f';
 const ASSETS=[
  [
   "./",
-  "sha256-553wUYGNl74cSf/cvfqQID9FCNWCZ6HdNgVpan2fTco="
+  "sha256-9t+ql6DlVnv1TpU59U9HZDq2JPO2ToO/58szeHxF80o="
  ],
  [
   "icon-512.png",
@@ -130,7 +130,7 @@ const ASSETS=[
  ],
  [
   "opening-kit-ui.js",
-  "sha256-IEJMaIJvkeca8pGmnjfrYldHvFRNuxrwnerMXSLxb04="
+  "sha256-CIm0zk3EuFpMOydYDD6MV8cwYCs0A1JkA+go4HbQes4="
  ],
  [
   "work-analytics.js",
@@ -214,7 +214,7 @@ const ASSETS=[
  ],
  [
   "constructor-journal.js",
-  "sha256-EQJYskO6uY1Lu9IuOSoK4E7IflRrhm5D2YqFcEQOUcU="
+  "sha256-BunS4qyR7Dur8lVBonqCi1Qv5+CB3qc8zfh5O35ZUp8="
  ],
  [
   "ua-measurements.js",
@@ -254,7 +254,7 @@ const ASSETS=[
  ],
  [
   "order-site.js",
-  "sha256-TbyGiJ5c0GV2vQ8g+XOaj/NnOWM8evPQsLPTzWpQmJU="
+  "sha256-RSVHqMGvq3Gjfi1iEPlghT9yTm7XSBmCky93xV4Qr1o="
  ],
  [
   "mobile-ux-nav.js",

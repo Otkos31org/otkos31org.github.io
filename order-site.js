@@ -426,7 +426,9 @@ select{appearance:none;min-height:36px;border:1px solid #dce5f1;border-radius:7p
 .r30-title strong{font-size:18px;text-align:right}
 .r30-rows{padding:0 12px 8px}
 .r30-box .r30-toggle,.r30-info{border-bottom:1px solid var(--line)!important;font-weight:700}
-.r30-box .r30-toggle{gap:7px}
+/* Tapping the same disclosure twice quickly must not become a browser
+   double-tap zoom gesture. Keep scrolling and pinch zoom enabled. */
+.r30-box .r30-toggle{gap:7px;touch-action:manipulation}
 .r30-box h2 .r30-toggle{border-bottom:0!important;padding:0 13px;font-size:inherit}
 .r30-toggle svg{color:var(--muted)}
 .r30-toggle[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
@@ -514,6 +516,9 @@ select{appearance:none;min-height:36px;border:1px solid #dce5f1;border-radius:7p
 }
 
 .r30-active .main-content{padding-bottom:0}
+/* A disclosure changes the height below its header. Keep the touched header
+   in place instead of letting scroll anchoring move it to retain a price row. */
+.r30-active{overflow-anchor:none}
 .r30-toggle[data-r30-toggle=target][aria-expanded=true] b{display:none}
 .r30-toggle[data-r30-toggle=target][aria-expanded=true] svg{margin-left:auto}
 @media(max-width:865px){
@@ -657,26 +662,104 @@ select{appearance:none;min-height:36px;border:1px solid #dce5f1;border-radius:7p
  function openingKey(entry){
   if(!entry)return null;
   const row=entry.row;
-  return JSON.stringify([String(entry.owner??''),entry.sill?'sill':'opening',
+  return JSON.stringify([String(entry.projectId??entry.owner??''),entry.sill?'sill':'opening',
    String(row.id??entry.id??row.label??''),entry.sill?row.material:null,
    entry.sill?row.length:null,entry.sill?row.depth:null,
    Array.isArray(row.copyNos)?[...row.copyNos].sort((a,b)=>a-b):null]);
  }
+ // One physical identity index for the live gallery. A duplicate in the
+ // same owner is ambiguous even inside a single group; equal IDs in other
+ // owners are independent. Contradictory owner references are never usable.
+ const sketchOwner=e=>String(e?.projectId??e?.owner??'');
+ const sketchIdentity=(owner,id)=>JSON.stringify([String(owner),id]);
+ // Pending bulk marks are UI-only and belong to the currently shown owner.
+ // Refresh exact identities from the live projection, not the previous DOM.
+ function reconcileSketchMarks(marked,available,owner){
+  for(const key of marked.keys()){
+   const opening=available.get(key);
+   if(!opening||String(opening.orderId)!==String(owner))marked.delete(key);
+   else marked.set(key,opening);
+  }
+  return marked;
+ }
+ // The original kit can also contain contradictory slots. Do not silently
+ // use the last record for a copy or create a synthetic replacement ID.
+ function indexSketchKit(items){
+  const ids=new Map(),numbers=new Map(),slots=new Map();
+  const inc=(map,key)=>map.set(key,(map.get(key)||0)+1);
+  for(const item of items??[]){
+   if(!item)continue;
+   inc(ids,item.id);inc(numbers,item.no);
+   if(item.rowId!==undefined)inc(slots,sketchIdentity(item.rowId,item.copy));
+  }
+  const exact=new Map();
+  for(const item of items??[]){
+   if(!item||item.rowId===undefined||typeof item.id!=='string'||!item.id||
+      !Number.isSafeInteger(item.no)||item.no<1||!Number.isSafeInteger(item.copy)||item.copy<1)continue;
+   const key=sketchIdentity(item.rowId,item.copy);
+   if(ids.get(item.id)===1&&numbers.get(item.no)===1&&slots.get(key)===1)exact.set(key,item);
+  }
+  return exact;
+ }
+ function indexSketchOpenings(entries){
+  const index=new Map();
+  entries.forEach((entry,picked)=>{
+   const owner=sketchOwner(entry);
+   for(const opening of entry.instances??[]){
+    if(!owner||typeof opening?.id!=='string'||!opening.id)continue;
+    const key=sketchIdentity(owner,opening.id);
+    index.set(key,index.has(key)||String(opening.orderId)!==owner?null:{entry,picked,opening});
+   }
+  });
+  return index;
+ }
+ function exactSketchOpening(index,owner,id){
+  return typeof id==='string'&&id?index.get(sketchIdentity(owner,id))??null:null;
+ }
+ // History stores only view state. Restore against the current projection,
+ // never by a mutable list position or a physical ID from another owner.
+ function resolveSketchScope(entries,projects,saved,index=indexSketchOpenings(entries)){
+  const filter=typeof saved?.filter==='string'?saved.filter:'';
+  const project=projects.some(p=>String(p.id)===filter)?filter:'';
+  const visible=entries.map((e,i)=>({e,i})).filter(({e})=>!project||sketchOwner(e)===project);
+  const fallback={project,picked:visible[0]?.i??0,instance:null};
+  const selection=saved?.selection;
+  if(filter!==project||!selection||typeof selection.projectId!=='string'||!selection.projectId)return fallback;
+  const owned=visible.filter(({e})=>sketchOwner(e)===selection.projectId);
+  const physical=exactSketchOpening(index,selection.projectId,selection.instance);
+  if(physical&&owned.some(({i})=>i===physical.picked))return {project,picked:physical.picked,instance:selection.instance};
+  const groups=owned.filter(({e})=>openingKey(e)===selection.key);
+  return groups.length===1?{...fallback,picked:groups[0].i}:fallback;
+ }
  function catalogue(data){
-  const linked=new Set(),entries=data.gallery.entries;
+  const linked=new Set(),entries=data.gallery.entries,index=indexSketchOpenings(entries);
+  const owner=e=>String(e.projectId??e.owner);
+  const looseSills=entries.filter(e=>e.sill);
   const windows=entries.filter(e=>!e.sill).map((e,i)=>{
-   const row=e.row,kit=data.kit.filter(k=>String(k.rowId)===String(row.id)&&(!row.copyNos||row.copyNos.includes(k.copy)));
+   const row=e.row,allKit=e.kitItems??data.kit??[],kit=allKit.filter(k=>String(k.rowId)===String(row.id)&&(!row.copyNos||row.copyNos.includes(k.copy)));
    const sills=kit.map(k=>k.sill).filter(Boolean);
    const one=sills.length===row.count&&sills.every(s=>s.material===sills[0].material&&s.depth===sills[0].depth&&s.length===sills[0].length)?sills[0]:null;
-   if(one)for(const sill of sills)linked.add(sill.label);
+   // A linked sill is already visible on its physical opening, including
+   // mixed types (different sills or a sill on only some copies). Suppress
+   // the separate gallery entry only on an exact, unique owner/slot/row
+   // match. Legacy, ambiguous or stale rows must stay visible for review.
+   for(const k of kit){
+    const sill=k.sill;
+    const physical=exactSketchOpening(index,owner(e),k.id);
+    if(!sill||sill.count!==1||physical?.entry!==e||physical.opening.number!==k.no||
+       String(physical.opening.rowId)!==String(k.rowId)||physical.opening.copy!==k.copy)continue;
+    if(allKit.filter(x=>x.sill?.label===sill.label).length!==1)continue;
+    const matches=looseSills.filter(x=>owner(x)===owner(e)&&x.row.label===sill.label);
+    if(matches.length===1&&['label','material','length','depth','count'].every(key=>matches[0].row[key]===sill[key]))linked.add(matches[0]);
+   }
    const pieces=row.measurementKind==='parts';
    const label=(pieces?'Детали ':'Проём ')+String(i+1).padStart(2,'0');
    const code=e.code||(pieces?'Д':'Т')+(i+1);
    const title=String(row.name||'').trim();
    const finish=pieces?'Детали':row.filmLG||row.finish==='laminated'||row.cuttingMaterial==='laminated'?['Ламинированные откосы',row.filmLG].filter(Boolean).join(' · '):'Белые откосы';
-   return {...e,label,code,title:title&&title!==label&&title!==code?title:'',linked:one,finish:[finish,one?.material].filter(Boolean).join(' · ')};
+   return {...e,label,code,title:title&&title!==label&&title!==code?title:'',linked:one,baseFinish:finish,finish:[finish,one?.material].filter(Boolean).join(' · ')};
   });
-  const loose=entries.filter(e=>e.sill&&!(String(e.owner)===String(data.id)&&linked.has(e.row.label)));
+  const loose=looseSills.filter(e=>!linked.has(e));
   return windows.concat(loose.map((e,i)=>({...e,label:'Подоконник '+String(i+1).padStart(2,'0'),code:'П'+(i+1),title:e.row.label,finish:e.row.material})));
  }
   function siteTransactions(d,filter='all'){
@@ -720,7 +803,7 @@ select{appearance:none;min-height:36px;border:1px solid #dce5f1;border-radius:7p
  // The native sheet owns all edits, version changes and document generation.
  function sitePricingRows(rows,simple,action,empty,discount){
   if(!rows.length)return '<div class="empty">'+esc(empty)+'</div>';
-  const labels=simple?['Позиция','Количество','Сумма','']:['Позиция','Количество','Цена','Сумма',''];
+  const labels=['Позиция','Количество','Цена','Сумма',''];
   const amount=value=>'<td><span class="nowrap">'+rub(value)+'</span></td>';
   const decimal=value=>value.toLocaleString('ru-RU',{maximumFractionDigits:9});
   const body=rows.map(row=>{
@@ -730,10 +813,10 @@ select{appearance:none;min-height:36px;border:1px solid #dce5f1;border-radius:7p
    const qty=Number.isFinite(row.qty)&&row.unit!=='сумма'?decimal(row.qty)+' '+esc(row.unit):'—';
    const price=Number.isFinite(row.price)&&row.unit!=='сумма'?decimal(row.price)+' ₽':'—';
    return '<tr><td'+(row.shortage?' class="danger"':'')+'>'+esc(row.name)+'</td><td>'+qty+'</td>'+
-    (simple?'':'<td><span class="nowrap">'+price+'</span></td>')+amount(Number.isSafeInteger(row.amount)?row.amount/100:null)+
+    '<td><span class="nowrap">'+price+'</span></td>'+amount(Number.isSafeInteger(row.amount)?row.amount/100:null)+
     '<td>'+(edit?'<div class="row-actions">'+edit+'</div>':'')+'</td></tr>';
   }).join('');
-  const rebate=discount>0?'<tr><td>Скидка</td><td>—</td>'+(simple?'':'<td>—</td>')+amount(-discount)+'<td></td></tr>':'';
+  const rebate=discount>0?'<tr><td>Скидка</td><td>—</td>'+'<td>—</td>'+amount(-discount)+'<td></td></tr>':'';
   return '<div class="table-scroll"><table><thead><tr>'+labels.map(label=>'<th scope="col">'+label+'</th>').join('')+
    '</tr></thead><tbody>'+body+rebate+'</tbody></table></div>';
  }
@@ -889,13 +972,13 @@ function siteMaterials(d){
    (r.incoming>0?'<small>В заявках ожидается '+qty(r.incoming)+'</small>':'');
   const detail=r.unlinked||r.reason?'<small>'+esc(r.reason||'Проверьте связь со складом')+'</small>':stock;
   return '<tr><td><details class="material-details"><summary'+(r.shortage||r.unlinked?' class="danger"':'')+'>'+
-   esc(r.name)+'</summary>'+detail+'</details></td><td>'+qty(r.qty)+
+   esc(r.name)+'</summary>'+detail+'</details></td><td>'+qty(r.qty)+(r.spent!=null?'<small>Факт: '+qty(r.spent)+'</small>':'')+
    (r.shortage?'<small class="danger">'+(r.shared?'Общий дефицит ':'−')+siteAssetQty(r.shortage,r.shortageUnit)+'</small>':'')+
    '</td><td>'+siteAssetPrice(r.price)+'</td><td>'+siteAssetPrice(r.amount)+'</td><td>'+edit+'</td></tr>';
  }).join('');
  const empty=a.fromJournal?'История потребности сохранена в журнале.':a.manual?'Ручная ведомость доступна в составе материалов. В смету она автоматически не включается.':
   'Материалы появятся после замеров. Дополнительную позицию можно выбрать из справочника.';
- const plan=lines?siteAssetTable(['Материал','Количество','Цена','Сумма',''],lines):
+ const plan=lines?siteAssetTable(['Материал','План','Цена','Сумма',''],lines):
   '<div class="empty">'+esc(a.stockError?'План материалов недоступен.':empty)+'</div>';
  const requests=a.purchases.map(p=>{
   const body=p.lines.map(r=>{
@@ -963,7 +1046,12 @@ function siteDocs(d){
 
  function mount(host,callbacks){
   const shadow=attachWorkspace(host);
-  let data,entries=[],picked=0,current='overview',shown='';
+  let data,entries=[],identityIndex=new Map(),picked=0,current='overview',shown='',project='',instance=null,expandedWindows=false,allInstances=false,multi=false;
+  const marked=new Map();
+  const markKey=x=>sketchIdentity(x.orderId,x.id);
+  const clearMarks=()=>{multi=false;marked.clear();};
+  const validOpening=(entry,x)=>!!x&&exactSketchOpening(identityIndex,sketchOwner(entry),x.id)?.opening===x;
+  const canMark=(e,x)=>validOpening(e,x)&&x.stageAllowed&&['open','partial'].includes(x.status);
   const expanded=new Set();
   function disclose(toggle,open){
    const key=toggle.dataset.r30Toggle;
@@ -971,6 +1059,38 @@ function siteDocs(d){
    toggle.setAttribute('aria-expanded',String(open));
    find('#r30-'+key).hidden=!open;
   }
+  function activateDisclosure(control){
+   if(!control.isConnected||control.disabled)return;
+   disclose(control,control.getAttribute('aria-expanded')!=='true');
+   callbacks.remember([...expanded]);
+  }
+  // Touch delivery and the follow-up compatibility click are distinct.
+  // Complete a stationary tap on the same live control on pointerup; never
+  // rely on a delayed click after the disclosure changes the scroll layout.
+  // Keep native mouse, keyboard and assistive-technology activation.
+  let disclosureTouch=null,disclosureClick=null;
+  shadow.addEventListener('pointerdown',event=>{
+   disclosureTouch=null;disclosureClick=null;
+   const control=event.target.closest?.('[data-r30-toggle]');
+   if(event.pointerType!=='touch'||!event.isPrimary||!control||control.disabled)return;
+   disclosureTouch={control,id:event.pointerId,x:event.clientX,y:event.clientY};
+  });
+  shadow.addEventListener('pointermove',event=>{
+   if(disclosureTouch?.id===event.pointerId&&Math.hypot(event.clientX-disclosureTouch.x,event.clientY-disclosureTouch.y)>10)disclosureTouch=null;
+  });
+  shadow.addEventListener('pointercancel',event=>{
+   if(disclosureTouch?.id===event.pointerId)disclosureTouch=null;
+  });
+  shadow.addEventListener('contextmenu',()=>{disclosureTouch=null;});
+  shadow.addEventListener('pointerup',event=>{
+   const tap=disclosureTouch;
+   if(!tap||tap.id!==event.pointerId)return;
+   disclosureTouch=null;
+   if(!tap.control.isConnected||tap.control.disabled||Math.hypot(event.clientX-tap.x,event.clientY-tap.y)>10||
+    shadow.elementFromPoint(event.clientX,event.clientY)?.closest('[data-r30-toggle]')!==tap.control)return;
+   disclosureClick={control:tap.control,id:event.pointerId,at:performance.now(),x:event.clientX,y:event.clientY};
+   activateDisclosure(tap.control);
+  });
   function updateGoal(value){
    const goal=data.siteCost.goal;
    goal.input(value);
@@ -984,21 +1104,144 @@ function siteDocs(d){
   }
   const find=s=>shadow.querySelector(s);
   const style=document.createElement('style');style.textContent=css;shadow.append(style);
+  style.textContent+=`
+.site-shared-sketch{margin-bottom:14px}.site-shared-sketch[hidden]{display:none}
+.sketch-project-label{display:grid;gap:4px;margin:0 0 10px;color:var(--ink);font-size:.84rem}
+.sketch-project-label select{width:100%;min-height:48px}
+.sketch-scope{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;font-size:.81rem}
+.sketch-scope button,.sketch-panel .opening-tabs button{min-height:48px}.sketch-scope>span{flex:1;min-width:120px}.sketch-instance-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:6px;margin-top:8px}
+.sketch-instance{display:grid;gap:2px;min-height:48px;min-width:0;padding:5px;border:1px solid var(--line);border-radius:8px;background:var(--field,transparent);color:var(--ink);text-align:left;overflow-wrap:anywhere}
+.sketch-instance small{font-size:.72rem;line-height:1.2}.sketch-instance[aria-pressed=true]{border:2px solid currentColor}
+.sketch-instance.done{color:var(--green,#23865a)}.sketch-instance.partial{color:var(--orange,#ad7600)}
+.sketch-physical{padding:10px 0;display:grid;gap:6px}.sketch-physical [data-sketch-stage]{display:grid;gap:6px}.sketch-physical button{min-height:48px}
+.sketch-scope-note{font-size:.78rem;color:var(--muted);margin:7px 0}
+.sketch-bulk{display:grid;gap:8px;margin:10px 0}
+.sketch-bulk-buttons{display:flex;flex-wrap:wrap;gap:8px}.sketch-bulk-buttons button{min-height:48px;flex:1}
+.sketch-instance:disabled{opacity:.55;cursor:not-allowed}
+.sketch-calculation{display:grid;gap:6px;border-top:1px solid var(--line);margin-top:12px;padding-top:12px;font-size:.86rem}
+.sketch-calculation small{color:var(--muted);overflow-wrap:anywhere}
+.sketch-stage-facts{margin-top:8px;display:grid;gap:6px;min-width:0;font-size:.86rem}.sketch-stage-facts:empty{display:none}
+.sketch-fact-toggle{min-height:48px;white-space:normal;touch-action:manipulation}.sketch-material-fact{overflow-wrap:anywhere}
+.sketch-work-summary{display:grid;gap:5px}.sketch-work-line{display:grid;gap:2px;border-top:1px solid var(--line);padding:5px 0;overflow-wrap:anywhere}
+.sketch-norms summary{min-height:48px;display:flex;align-items:center;cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:8px}
+.sketch-norms>div{padding-top:6px}
+`;
   const shell=document.createElement('div');shell.className='shell r30-order';shadow.append(shell);
+  function scopeSelection(){
+   const entry=entries[picked];
+   return entry?{key:openingKey(entry),projectId:String(entry.projectId??entry.owner),instance:instance??null}:null;
+  }
+  function rememberSketch(){
+   const selection=scopeSelection();
+   callbacks.rememberSketch?.({filter:project,selection:selection&&(!project||selection.projectId===project)?selection:null});
+  }
+  function restoreSketch(saved){
+   if(saved===undefined)return;
+   const scope=resolveSketchScope(entries,data.gallery.projects??[],saved,identityIndex);
+   project=scope.project;picked=scope.picked;instance=scope.instance;
+   expandedWindows=instance!=null;allInstances=false;clearMarks();paintSketch();
+  }
+  // Re-enter a child card by exact source group and physical ID, never by its list index.
+  function selectScope(selection){
+   if(!selection||String(data?.id)!==selection.projectId)return false;
+   const matches=entries.map((e,i)=>openingKey(e)===selection.key?i:-1).filter(i=>i>=0);
+   if(matches.length!==1)return false;
+   const i=matches[0],entry=entries[i];
+   if(selection.instance!=null&&exactSketchOpening(identityIndex,selection.projectId,selection.instance)?.entry!==entry)return false;
+   project='';picked=i;instance=selection.instance;expandedWindows=instance!=null;allInstances=false;clearMarks();paintSketch();rememberSketch();return true;
+  }
+  function selectPhysical(selection){
+   if(!selection)return false;
+   const physical=exactSketchOpening(identityIndex,selection.orderId,selection.id);
+   if(!physical)return false;
+   if(project&&project!==String(selection.orderId))project=String(selection.orderId);
+   picked=physical.picked;instance=selection.id;expandedWindows=true;clearMarks();paintSketch();rememberSketch();return true;
+  }
   function paintSketch(){
-   const target=find('.sketch-content'),item=entries[picked];
-   if(!target||!item)return;
-   const canEdit=!data.locked&&String(item.owner)===String(data.id);
-   target.innerHTML=`<div class="sketch-top"><div><span class="type-tag">${esc(item.code)}</span><strong>${esc([item.label,item.title].filter(Boolean).join(' · '))}</strong></div>${canEdit?pencil('edit','Редактировать замер'):''}</div>
-    <div class="blueprint"></div>
-    <div class="sketch-caption"><span>${esc(item.finish)}</span><span>${f(item.row.count)} шт.</span></div>
-    <div class="opening-tabs" aria-label="Выбор проёма">${entries.map((item,i)=>button('pick',icon('Ruler',14)+esc(item.label),i===picked?'active':'','data-index="'+i+'" aria-pressed="'+(i===picked)+'"')).join('')}</div>
-    ${item.row.memo?'<p class="opening-memo">'+esc(item.row.memo)+'</p>':''}`;
-   drawing(item,find('.blueprint'),callbacks.fallback);
+   const target=find('.sketch-content');
+   if(!target||!entries.length)return;
+   const inProject=e=>!project||String(e.projectId??e.owner)===project;
+   const visible=entries.map((e,i)=>({e,i})).filter(({e})=>inProject(e));
+   const projects=data.gallery.projects??[];
+   const scope=projects.length>1?'<label class="sketch-project-label">Подпроект<select data-sketch-project aria-label="Подпроект эскиза"><option value="">Весь проект</option>'+
+    projects.map(p=>'<option value="'+esc(p.id)+'"'+(project===p.id?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>':'';
+   if(!visible.length){target.innerHTML=scope+'<div class="empty">В выбранном подпроекте нет замеров.</div>';return;}
+   if(!visible.some(({i})=>i===picked)){picked=visible[0].i;instance=null;}
+   const item=entries[picked],physical=item.instances??[];
+   const selected=physical.find(x=>x.id===instance&&validOpening(item,x));
+   if(!selected)instance=null;
+   const unresolved=!!item.identityIssue||physical.some(x=>!validOpening(item,x));
+   const canEdit=!data.locked&&String(item.owner)===String(data.id)&&String(item.projectId??item.owner)===String(data.id);
+
+   const marks=allInstances?visible.flatMap(({e,i})=>(e.instances??[]).map(x=>({x,i,e}))):physical.map(x=>({x,i:picked,e:item}));
+   const inBulk=multi&&current==='progress';
+   // A selected ID is valid only in its physical owner. Refresh from the
+   // latest projection after a confirmed stage, not from stale DOM marks.
+   const available=new Map(marks.filter(({e,x})=>canMark(e,x)).map(({x})=>[markKey(x),x]));
+   const bulkOwner=sketchOwner(item);
+   reconcileSketchMarks(marked,available,bulkOwner);
+   const bulkRows=marks.filter(({e,x})=>String(x.orderId)===String(bulkOwner)&&canMark(e,x));
+   const checked=x=>inBulk?marked.has(markKey(x)):x.id===instance;
+   const states={done:'✓ Выполнено',partial:'Частично',open:'Осталось',unknown:'Без точной связи'};
+   const grid=expandedWindows?'<div class="sketch-instance-grid" aria-label="Окна выбранной области">'+marks.map(({x,i,e})=>{
+    const valid=validOpening(e,x),status=valid?x.status:'unknown';
+    return button('pick-instance','<strong>№ '+esc(x.number)+'</strong><small>'+esc(e.code)+' · '+esc(states[status])+'</small>',
+     'sketch-instance '+esc(status),'data-index="'+i+'" data-instance="'+esc(x.id)+'" aria-pressed="'+(valid&&(inBulk?checked(x):checked(x)&&i===picked))+'" aria-label="'+esc((projects.length>1?e.projectName+' · ':'')+'Окно '+x.number+' · '+e.code+' · '+states[status])+'"'+
+      (!valid||inBulk&&(!canMark(e,x)||marked.size&&String(x.orderId)!==String(bulkOwner))?' disabled':''));
+   }).join('')+'</div>':'';
+   const bulkControls=current==='progress'&&expandedWindows&&(multi||marks.some(({e,x})=>canMark(e,x)))?
+    '<div class="sketch-bulk"><div class="sketch-bulk-buttons">'+
+    button('sketch-bulk',inBulk?'Одиночный выбор':'Выбрать несколько','button secondary small','aria-pressed="'+inBulk+'"')+
+    (inBulk&&bulkRows.length?button('sketch-select-all',marked.size===bulkRows.length?'Снять все отметки':'Все оставшиеся','button secondary small'):'')+'</div>'+
+    (inBulk?'<small role="status">Выбрано: '+marked.size+' · '+esc(item.projectName||data.name||'Заказ')+' · один вид работы</small><div data-sketch-bulk-stage></div>':'')+'</div>':'';
+
+   // A mixed type has no common sill; a selected physical opening has its
+   // own exact kit slot, never a sill inferred from dimensions or a neighbour.
+   const individual=selected&&!inBulk?item.kitItems?.find(k=>k.id===selected.id&&
+    String(k.rowId)===selected.rowId&&k.copy===selected.copy&&k.no===selected.number):null;
+   const sketch=selected&&!inBulk&&!item.sill?{...item,linked:individual?.sill??null,
+    finish:[item.baseFinish??item.finish,individual?.sill?.material].filter(Boolean).join(' · ')}:item;
+   const scopeNote=selected?'Окно № '+selected.number:'Тип · '+count(item.row.count);
+   const child=item.projectId&&String(item.projectId)!==String(data.id);
+   target.innerHTML=scope+'<div class="sketch-top"><div><span class="type-tag">'+esc(item.code)+'</span><strong>'+esc([item.label,item.title].filter(Boolean).join(' · '))+'</strong></div>'+(canEdit&&!selected?pencil('edit','Редактировать замер'):'')+'</div>'+
+    '<div class="blueprint"></div><div class="sketch-caption"><span>'+esc(sketch.finish)+'</span><span>'+f(selected&&!inBulk?1:item.row.count)+' шт.</span></div>'+
+    (individual?.sill?'<p class="sketch-scope-note">Подоконник · '+f(individual.sill.length)+' × '+f(individual.sill.depth)+' мм</p>':'')+
+    '<div class="opening-tabs" aria-label="Выбор проёма">'+visible.map(({e,i})=>button('pick',icon('Ruler',14)+esc(e.label),i===picked?'active':'','data-index="'+i+'" aria-pressed="'+(i===picked)+'"')).join('')+'</div>'+
+    '<div class="sketch-scope"><span>'+esc(scopeNote)+(projects.length>1?' · '+esc(item.projectName||''):'')+'</span>'+
+    (physical.length?button('sketch-instances',expandedWindows&&!allInstances?'Скрыть окна':'Все окна типа','button secondary small','aria-expanded="'+(expandedWindows&&!allInstances)+'"'):'')+
+    ((projects.length>1||visible.filter(({e})=>e.instances?.length).length>1)&&visible.some(({e})=>e.instances?.length)?button('sketch-all',expandedWindows&&allInstances?'Скрыть окна':project?'Все окна подпроекта':'Все окна проекта','button secondary small','aria-expanded="'+(expandedWindows&&allInstances)+'"'):'')+'</div>'+
+    (unresolved?'<p class="sketch-scope-note danger">Есть окна без однозначной связи. Проверьте комплектацию; индивидуальные действия доступны только для однозначных окон.</p>':'')+
+    bulkControls+grid+(selected&&!inBulk?'<div class="sketch-physical" aria-live="polite"><strong>Окно № '+esc(selected.number)+' · '+esc(states[selected.status])+'</strong>'+
+     button('sketch-opening','Открыть окно № '+esc(selected.number),'button secondary small')+'<div data-sketch-stage></div></div>':'')+
+    (child?button(current==='quote'?'sketch-quote':'sketch-project',current==='quote'?'КП подпроекта →':'Расчёт подпроекта →','button secondary small','data-project="'+esc(item.projectId)+'"'):'')+
+    (['calculator','materials','quote'].includes(current)?'<div data-sketch-calculation></div>':'')+
+    (current==='progress'?'<div class="sketch-stage-facts" data-sketch-fact></div>':'')+
+    (current==='quote'?'<p class="sketch-scope-note">КП и его итог относятся к открытой карточке: '+esc(data.name||data.title||'заказ')+'. Выбор окна не распределяет и не меняет цены КП.</p>':current!=='overview'&&(child||selected)?'<p class="sketch-scope-note">Итоги вкладки относятся к открытой карточке. Общие расходы и коммерческие строки не распределяются по окнам без подтверждённых связей.</p>':'')+
+    (item.row.memo?'<p class="opening-memo">'+esc(item.row.memo)+'</p>':'');
+   drawing(sketch,find('.blueprint'),callbacks.fallback);
+   if(current==='progress'&&callbacks.stage){
+    if(inBulk&&marked.size)callbacks.stage(find('[data-sketch-bulk-stage]'),[...marked.values()]);
+    else if(!inBulk&&selected)callbacks.stage(find('[data-sketch-stage]'),selected);
+   }
+   if(current==='progress'&&callbacks.fact&&(inBulk||selected||!unresolved))callbacks.fact(find('[data-sketch-fact]'),inBulk?[...marked.values()]:selected?[selected]:physical);
+   if(['calculator','materials','quote'].includes(current)&&callbacks.scope){
+    const box=find('[data-sketch-calculation]');
+    if(unresolved&&!selected)box.textContent='Детализация области недоступна до сверки связей. Общий расчёт заказа сохранён.';
+    else callbacks.scope(box,item,selected,scopeSelection(),current);
+   }
+  }
+  function placeSketch(){
+   const sketch=find('.sketch-panel'),home=find('.overview-grid'),shared=find('.site-shared-sketch');
+   if(!sketch||!home||!shared)return;
+   const elsewhere=current!=='overview';
+   if(elsewhere&&sketch.parentNode!==shared)shared.append(sketch);
+   else if(!elsewhere&&sketch.parentNode!==home)home.prepend(sketch);
+   shared.hidden=!elsewhere;
   }
   function overview(){
    const d=data,n=entries.filter(e=>!e.sill&&e.row.measurementKind!=='parts').length;
-   const note=n?f(n)+' '+plural(n,'группа проёмов','группы проёмов','групп проёмов')+' · '+count(d.openings):d.volumeNote;
+   const measured=entries.filter(e=>!e.sill&&e.row.measurementKind!=='parts').reduce((sum,e)=>sum+Number(e.row.count),0);
+   const note=n?f(n)+' '+plural(n,'группа проёмов','группы проёмов','групп проёмов')+' · '+count(measured):d.volumeNote;
    const add=d.locked?'':button('add',icon('Plus')+' Добавить проём','button secondary small');
    const sketch=panel('Замеры и эскизы',note,add,entries.length?'<div class="sketch-content"></div>':
     '<div class="empty">'+(d.invalid?'Проверьте размеры в ведомости замеров.':d.locked?'Замеры отсутствуют.':'Добавьте первый проём, чтобы увидеть его эскиз и получить расчёт.')+'</div>','sketch-panel');
@@ -1012,13 +1255,14 @@ function siteDocs(d){
     <div class="row-actions below">${button('measure',icon('Ruler')+'Замеры и раскрой')+(!d.archived?button('kit','Эскизы и комплектация'):'')+button('photos','Фото проёмов')+button('passport','Данные заказа')+button('children','Подпроекты · '+d.children)}</div>`;
   }
   function render(next){
-   const previous=data?.id===next.id&&!next.fresh?openingKey(entries[picked]):null;
+   const same=data?.id===next.id&&!next.fresh;
+   const previous=same?{filter:project,selection:scopeSelection()}:null;
    shell.classList.remove('menu-open');
-   if(data?.id!==next.id||next.fresh)expanded.clear();
-   shown='';data=next;entries=catalogue(data);
-   const matches=previous===null?[]:entries.map((entry,i)=>openingKey(entry)===previous?i:-1).filter(i=>i>=0);
-   // If a group was removed or cannot be identified uniquely, choose the first.
-   picked=matches.length===1?matches[0]:0;
+   if(!same){expanded.clear();expandedWindows=false;allInstances=false;clearMarks();}
+   shown='';data=next;entries=catalogue(data);identityIndex=indexSketchOpenings(entries);
+   const nextScope=resolveSketchScope(entries,data.gallery.projects??[],previous,identityIndex);
+   if(project!==nextScope.project)clearMarks();
+   project=nextScope.project;picked=nextScope.picked;instance=nextScope.instance;
    const d=data;
    const menu=nav.map(([key,title,name])=>button(key,icon(name,19)+'<span>'+title+'</span>'+(key==='orders'?'<span class="nav-dot"></span>':''),key==='orders'?'chosen':'')).join('');
    const meta=[d.address&&icon('MapPin',16)+' '+esc(d.address),date(d.due)&&icon('CalendarDays',16)+' '+esc(d.dueTitle)+' '+date(d.due),esc(d.crew)].filter(Boolean);
@@ -1043,7 +1287,7 @@ function siteDocs(d){
       metric('BarChart3','green',d.actual?'Фактическая маржа':'Плановая маржа',Number.isFinite(d.rate)?f(Math.round(d.rate*10)/10)+'%':'—',d.incomplete?'Неполная себестоимость':rub(d.profit)+' прибыли')+
       metric('CreditCard','amber','К получению',rub(d.receivable),rub(d.received)+' получено'+(d.group?' по проекту':''))}</div>
     <nav class="tabs" role="tablist" aria-label="Карточка заказа">${tabs.map(([key,title,symbol])=>button(key,icon(symbol)+title,'','role="tab" aria-selected="false"')).join('')}</nav>
-    <div class="site-overview" role="tabpanel" aria-label="Обзор">${overview()}</div><div class="site-page" role="tabpanel" hidden></div><div class="site-editor-back" hidden></div><slot name="workspace"></slot>
+    <div class="site-overview" role="tabpanel" aria-label="Обзор">${overview()}</div><div class="site-shared-sketch" hidden></div><div class="site-page" role="tabpanel" hidden></div><div class="site-editor-back" hidden></div><slot name="workspace"></slot>
     </main></div>`;
    if(d.billed!=null){
     const bill=document.createElement('span');bill.className='metric-billed';
@@ -1056,13 +1300,18 @@ function siteDocs(d){
     find('.metrics .metric:nth-child(2)').append(unit);
    }
    find('.metrics .metric:nth-child(3)').classList.toggle('loss',d.rate<0);
-   paintSketch();
+   placeSketch();paintSketch();
   }
   function sync(view,part,dirty,wanted,returnTo){
    if(!data)return;
+   const before=current;
    current=({calculation:'calculator',supply:'materials',transactions:'finance',analysis:'finance',measure:'calculator',costs:'calculator'})[view]||view;
    if(view==='calculator'&&part==='quote')current='quote';
+   // An unconfirmed mass selection is not a saved stage or a single-window
+   // scope. Leaving progress must not unexpectedly revive its old marks.
+   if(before==='progress'&&current!=='progress')clearMarks();
    find('.site-overview').hidden=current!=='overview';
+   placeSketch();if(before!==current)paintSketch();
    const page=find('.site-page'),back=find('.site-editor-back');
    const pages={calculator:data.siteCost&&siteCost,quote:data.siteQuote&&siteQuote,finance:data.finance&&siteFinance,
     docs:data.siteAssets&&siteDocs,materials:data.siteAssets&&siteMaterials};
@@ -1102,6 +1351,7 @@ function siteDocs(d){
   }
   shadow.addEventListener('change',e=>{
    const node=e.target;
+   if(node.matches('[data-sketch-project]')){project=node.value;instance=null;expandedWindows=false;allInstances=false;clearMarks();paintSketch();rememberSketch();find('[data-sketch-project]')?.focus({preventScroll:true});return;}
    if(node.matches('[data-site-filter]'))find('[data-site-tree]').innerHTML=siteTransactions(data,node.value);
    if(node.matches('select[data-site-quote-mode]')){
     try{if(callbacks.allowed('native-quote'))callbacks.go('native-quote',node);}
@@ -1128,8 +1378,15 @@ function siteDocs(d){
     event.stopPropagation();
     if(local.disabled)return;
     if(local.dataset.r30Toggle){
-     disclose(local,local.getAttribute('aria-expanded')!=='true');
-     callbacks.remember([...expanded]);
+     const tap=disclosureClick;
+     // A second touch starts a fresh gesture in pointerdown. A keyboard or
+     // programmatic click has detail=0 and remains independent of the tap.
+     if(tap&&tap.control===local&&event.detail>0&&performance.now()-tap.at<1000&&
+      (event.pointerType==='touch'||event.sourceCapabilities?.firesTouchEvents||
+       Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<=10)){
+      disclosureClick=null;event.preventDefault();return;
+     }
+     activateDisclosure(local);
     }
     else if(local.hasAttribute('data-r30-undo')){
      const input=find('[data-r30-goal]');
@@ -1150,7 +1407,36 @@ function siteDocs(d){
    if(shell.classList.contains('menu-open'))menu(false);
    if(key==='close')return;
    if(key==='pick'){
-    picked=Number(node.dataset.index);paintSketch();find('.opening-tabs .active')?.focus({preventScroll:true});return;
+    picked=Number(node.dataset.index);instance=null;if(!allInstances)clearMarks();paintSketch();rememberSketch();find('.opening-tabs .active')?.focus({preventScroll:true});return;
+   }
+   if(key==='sketch-instances'||key==='sketch-all'){
+    const all=key==='sketch-all';expandedWindows=!(expandedWindows&&allInstances===all);
+    allInstances=all;clearMarks();paintSketch();return;
+   }
+   if(key==='sketch-bulk'){
+    if(current!=='progress'||!expandedWindows)return;
+    multi=!multi;marked.clear();instance=null;paintSketch();rememberSketch();
+    find('[data-site-action="sketch-bulk"]')?.focus({preventScroll:true});return;
+   }
+   if(key==='sketch-select-all'){
+    if(!multi||current!=='progress')return;
+    const owner=sketchOwner(entries[picked]);
+    const area=allInstances?entries.filter(e=>!project||String(e.projectId??e.owner)===project):[entries[picked]];
+    const eligible=area.flatMap(e=>(e.instances??[]).filter(x=>String(x.orderId)===String(owner)&&canMark(e,x)));
+    const clear=eligible.length===marked.size;
+    marked.clear();if(!clear)for(const x of eligible)marked.set(markKey(x),x);
+    paintSketch();find('[data-site-action="sketch-select-all"]')?.focus({preventScroll:true});return;
+   }
+   if(key==='pick-instance'){
+    const i=Number(node.dataset.index),entry=entries[i],x=entry?.instances?.find(x=>x.id===node.dataset.instance);
+    if(!x||!validOpening(entry,x)||project&&sketchOwner(entry)!==project)return;
+    if(multi&&current==='progress'){
+     if(!canMark(entry,x)||marked.size&&String(x.orderId)!==String(marked.values().next().value.orderId))return;
+     const id=markKey(x);if(!marked.delete(id))marked.set(id,x);
+     picked=i;instance=null;
+    }else{picked=i;instance=x.id;}
+    paintSketch();rememberSketch();
+    [...shadow.querySelectorAll('.sketch-instance')].find(b=>b.dataset.index===String(i)&&b.dataset.instance===x.id)?.focus({preventScroll:true});return;
    }
    if(!callbacks.allowed(key))return;
    if(key==='edit'){
@@ -1158,7 +1444,12 @@ function siteDocs(d){
     if(entry&&!data.locked&&String(entry.owner)===String(data.id))data.gallery.edit(entry);
     return;
    }
-   callbacks.go(key,node);
+   if(key==='sketch-opening'){
+    const entry=entries[picked],opening=entry?.instances?.find(x=>x.id===instance&&validOpening(entry,x));
+    if(opening)callbacks.go(key,node,{...scopeSelection(),opening:{...opening}});
+    return;
+   }
+   callbacks.go(key,node,['sketch-project','sketch-quote'].includes(key)?scopeSelection():null);
   });
   function restoreSections(keys){
    expanded.clear();
@@ -1166,7 +1457,7 @@ function siteDocs(d){
     if(keys.includes(key))expanded.add(key);
    for(const node of shadow.querySelectorAll('[data-r30-toggle]'))disclose(node,expanded.has(node.dataset.r30Toggle));
   }
-  return {render,sync,restoreSections,tab:()=>find('.tabs'),focus:key=>find('[data-site-action="'+key+'"]')?.focus({preventScroll:true})};
+  return {render,sync,restoreSections,restoreSketch,selectScope,selectPhysical,tab:()=>find('.tabs'),focus:key=>find('[data-site-action="'+key+'"]')?.focus({preventScroll:true})};
  }
   // Native controls stay in the document (including search, the order tree,
  // import and the updater). Only the layout around them is new.
@@ -1283,5 +1574,5 @@ function siteDocs(d){
   }
   return {sync,close:()=>menu(false)};
  }
- root.OtOrderSite={mount,count,f,rub,orders:siteOrders,module:siteModule,mountThemePicker};
+ root.OtOrderSite={mount,count,f,rub,catalogue,resolveSketchScope,indexSketchOpenings,exactSketchOpening,indexSketchKit,reconcileSketchMarks,orders:siteOrders,module:siteModule,mountThemePicker};
 })(window);
